@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Keyboard } from 'lucide-react';
 import { useAppStore } from '../stores/appStore';
 
@@ -14,6 +14,18 @@ interface ShortcutCategory {
 
 export function KeyboardShortcutsModal() {
   const { shortcutsModalOpen, setShortcutsModalOpen } = useAppStore();
+
+  useEffect(() => {
+    if (!shortcutsModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShortcutsModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [shortcutsModalOpen, setShortcutsModalOpen]);
 
   if (!shortcutsModalOpen) return null;
 
@@ -63,11 +75,14 @@ export function KeyboardShortcutsModal() {
   ];
 
   return (
-    <div 
+    <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150"
       onClick={() => setShortcutsModalOpen(false)}
     >
-      <div 
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="keyboard-shortcuts-title"
         className="bg-gray-900 border border-gray-800 rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -78,12 +93,16 @@ export function KeyboardShortcutsModal() {
               <Keyboard size={18} />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-gray-100">Keyboard Shortcuts</h2>
+              <h2 id="keyboard-shortcuts-title" className="text-base font-semibold text-gray-100">
+                Keyboard Shortcuts
+              </h2>
               <p className="text-xs text-gray-400">Navigate and manage feeds with your keyboard</p>
             </div>
           </div>
-          <button 
+          <button
+            type="button"
             onClick={() => setShortcutsModalOpen(false)}
+            aria-label="Close keyboard shortcuts"
             className="p-1.5 text-gray-400 hover:text-gray-200 hover:bg-gray-800/60 rounded-lg transition-colors"
             title="Close"
           >
@@ -101,7 +120,7 @@ export function KeyboardShortcutsModal() {
                 </h3>
                 <div className="bg-gray-950/50 rounded-lg border border-gray-800/60 p-2 divide-y divide-gray-800/40">
                   {cat.shortcuts.map((item, idx) => (
-                    <div 
+                    <div
                       key={idx}
                       className="flex items-center justify-between py-2 px-2 text-xs hover:bg-gray-800/30 rounded transition-colors"
                     >
@@ -126,8 +145,15 @@ export function KeyboardShortcutsModal() {
 
         {/* Footer */}
         <div className="px-5 py-3 bg-gray-950/60 border-t border-gray-800 flex justify-between items-center text-xs text-gray-500">
-          <span>Press <kbd className="px-1.5 py-0.5 rounded bg-gray-800 border border-gray-700 text-gray-300 font-mono text-[10px]">Esc</kbd> anytime to dismiss</span>
+          <span>
+            Press{' '}
+            <kbd className="px-1.5 py-0.5 rounded bg-gray-800 border border-gray-700 text-gray-300 font-mono text-[10px]">
+              Esc
+            </kbd>{' '}
+            anytime to dismiss
+          </span>
           <button
+            type="button"
             onClick={() => setShortcutsModalOpen(false)}
             className="px-3.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 font-medium rounded-lg text-xs transition-colors"
           >

@@ -1,33 +1,18 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 from typing import List, Optional, Union
 import asyncio
+import math
 import re
-from ..models import ArticleResponse, ArticleListResponse, SearchResponse, ArticleBoardsResponse, InterestBoardResponse
+from ..models import ArticleResponse, ArticleListResponse, SearchResponse, InterestBoardResponse
 from ..database import db
 from ..services.llm_dedup import deduplicate_articles_sync, cluster_unclustered_articles_background
 from ..services.feed_parser import decode_html_text
+from ..services.ranker import compute_score_reasons
 
 router = APIRouter(prefix="/api/articles", tags=["articles"])
 
 async def get_likelihood_thresholds(db_instance=None):
     database = db_instance or db
-    stats = await database.fetch_one("""
-        SELECT AVG(interest_score) as avg_score, MIN(interest_score) as min_score, MAX(interest_score) as max_score 
-        FROM articles 
-        WHERE is_read = 0 AND (published_at IS NULL OR datetime(published_at) >= datetime('now', '-6 months'))
-    """)
-    if not stats or stats.get('avg_score') is None:
-        stats = await database.fetch_one("""
-            SELECT AVG(interest_score) as avg_score, MIN(interest_score) as min_score, MAX(interest_score) as max_score 
-            FROM articles 
-            WHERE published_at IS NULL OR datetime(published_at) >= datetime('now', '-6 months')
-        """)
-    avg_score = float(stats['avg_score']) if stats and stats.get('avg_score') is not None else 0.0
-    min_score = float(stats['min_score']) if stats and stats.get('min_score') is not None else 0.0
-    max_score = float(stats['max_score']) if stats and stats.get('max_score') is not None else 0.0
-
-    likely_threshold = avg_score
-
     rows = await database.fetch_all("""
         SELECT interest_score FROM articles 
         WHERE is_read = 0 AND (published_at IS NULL OR datetime(published_at) >= datetime('now', '-6 months'))
@@ -42,22 +27,43 @@ async def get_likelihood_thresholds(db_instance=None):
         """)
         scores = [float(r['interest_score']) for r in rows if r.get('interest_score') is not None]
 
-    if not scores or len(scores) < 10:
-        high_threshold = likely_threshold + 0.5
+    if not scores:
+        return 0.0, 0.5, 0.0, 0.0
+
+    max_score = scores[0]
+    min_score = scores[-1]
+    spread = max_score - min_score
+
+    if spread <= 1e-6:
+        likely_threshold = min_score
+        high_threshold = likely_threshold + 0.05
     else:
-        # Top 25% percentile (75th percentile of unread articles)
-        top_25_idx = max(1, int(len(scores) * 0.25))
-        p75_score = scores[top_25_idx]
-        # Ensure high_threshold is meaningfully above likely_threshold but strictly bounded by actual quantile
-        high_threshold = max(p75_score, likely_threshold + 0.5)
+        likely_threshold = sum(scores) / len(scores)
+        if len(scores) >= 10:
+            top_idx = max(1, int(len(scores) * 0.25))
+        else:
+            top_idx = max(0, min(len(scores) - 1, int(len(scores) * 0.35)))
+        quantile_score = scores[top_idx]
+
+        if quantile_score > likely_threshold:
+            high_threshold = quantile_score
+        else:
+            above_mean = [s for s in scores if s > likely_threshold]
+            if above_mean:
+                mid_idx = min(len(above_mean) - 1, max(0, int(len(above_mean) * 0.5)))
+                high_threshold = above_mean[mid_idx]
+            else:
+                high_threshold = likely_threshold + max(0.01, spread * 0.1)
 
     if high_threshold <= likely_threshold:
-        high_threshold = likely_threshold + 0.5
+        high_threshold = likely_threshold + max(0.01, spread * 0.1 if spread > 0 else 0.05)
 
     return likely_threshold, high_threshold, min_score, max_score
 
-async def get_for_you_threshold() -> float:
-    _, high_threshold, _, _ = await get_likelihood_thresholds()
+async def get_for_you_threshold(db_instance=None) -> float:
+    likely_threshold, high_threshold, _, max_score = await get_likelihood_thresholds(db_instance)
+    if max_score < high_threshold:
+        return min(likely_threshold, max_score)
     return high_threshold
 
 def compute_likelihood_tier(score: float, likely_threshold: float, high_threshold: float) -> str:
@@ -68,7 +74,66 @@ def compute_likelihood_tier(score: float, likely_threshold: float, high_threshol
     else:
         return "medium"
 
-def format_article_dict(item: dict, likely_threshold: float = 0.0, high_threshold: float = 0.0, default_tier: Optional[str] = None) -> dict:
+async def _load_scoring_context(database=None) -> tuple[dict, dict, dict, dict]:
+    target_db = database or db
+    fa_rows = await target_db.fetch_all("SELECT feed_id, affinity_score FROM feed_affinity")
+    feed_affinity_map = {
+        r["feed_id"]: float(r["affinity_score"])
+        for r in fa_rows if r.get("affinity_score") is not None
+    }
+
+    fl_rows = await target_db.fetch_all("""
+        SELECT f.folder_id, AVG(fa.affinity_score) as avg_affinity
+        FROM feed_affinity fa
+        JOIN feeds f ON fa.feed_id = f.id
+        WHERE f.folder_id IS NOT NULL AND fa.affinity_score IS NOT NULL
+        GROUP BY f.folder_id
+    """)
+    folder_affinity_map = {
+        r["folder_id"]: float(r["avg_affinity"])
+        for r in fl_rows if r.get("folder_id") is not None and r.get("avg_affinity") is not None
+    }
+
+    cat_rows = await target_db.fetch_all("""
+        SELECT category_slug,
+               COUNT(*) as total_cnt,
+               SUM(CASE WHEN is_read = 1 AND COALESCE(is_bulk_dismissed, 0) = 0 THEN 1 ELSE 0 END) as read_cnt,
+               SUM(CASE WHEN is_starred = 1 THEN 1 ELSE 0 END) as star_cnt
+        FROM articles
+        WHERE category_slug IS NOT NULL
+        GROUP BY category_slug
+    """)
+    category_affinity_map: dict[str, float] = {}
+    for r in cat_rows:
+        slug = r.get("category_slug")
+        if not slug:
+            continue
+        read_cnt = int(r.get("read_cnt") or 0)
+        star_cnt = int(r.get("star_cnt") or 0)
+        total_cnt = int(r.get("total_cnt") or 0)
+        if read_cnt + star_cnt == 0:
+            category_affinity_map[slug] = 0.5
+        else:
+            category_affinity_map[slug] = min(
+                1.0,
+                max(0.1, (read_cnt + 0.5 * star_cnt + 1.0) / (total_cnt + 2.0) * 1.5),
+            )
+
+    tw_rows = await target_db.fetch_all("SELECT term, positive_score, negative_score FROM term_weights")
+    term_weights_map = {
+        r["term"]: (float(r["positive_score"]), float(r["negative_score"]))
+        for r in tw_rows
+    }
+
+    return feed_affinity_map, folder_affinity_map, category_affinity_map, term_weights_map
+
+def format_article_dict(
+    item: dict,
+    likely_threshold: float = 0.0,
+    high_threshold: float = 0.0,
+    default_tier: Optional[str] = None,
+    scoring_context: Optional[tuple[dict, dict, dict, dict]] = None,
+) -> dict:
     from ..services.interest_grouper import classify_article_category
     item['is_read'] = bool(item.get('is_read', False))
     item['is_starred'] = bool(item.get('is_starred', False))
@@ -92,10 +157,24 @@ def format_article_dict(item: dict, likely_threshold: float = 0.0, high_threshol
         item['likelihood_tier'] = compute_likelihood_tier(item['interest_score'], likely_threshold, high_threshold)
 
     if not item.get('category') or not item.get('category_slug'):
-        c_name, c_emoji, c_slug = classify_article_category(item.get('title'), item.get('summary'), item.get('content'))
+        c_name, c_emoji, c_slug = classify_article_category(
+            item.get('title'),
+            item.get('summary'),
+            item.get('content'),
+            folder_name=item.get('folder_name'),
+        )
         item['category'] = item.get('category') or c_name
         item['category_emoji'] = item.get('category_emoji') or c_emoji
         item['category_slug'] = item.get('category_slug') or c_slug
+
+    item['audio_url'] = item.get('audio_url')
+    item['audio_duration'] = item.get('audio_duration')
+
+    if scoring_context is not None:
+        feed_aff, folder_aff, cat_aff, tw_map = scoring_context
+        item['score_reasons'] = compute_score_reasons(item, feed_aff, folder_aff, cat_aff, tw_map)
+    else:
+        item['score_reasons'] = compute_score_reasons(item)
 
     return item
 
@@ -103,6 +182,7 @@ def format_article_dict(item: dict, likely_threshold: float = 0.0, high_threshol
 async def list_articles(
     feed_id: Optional[int] = None,
     folder_id: Optional[int] = None,
+    category: Optional[str] = None,
     is_read: Optional[bool] = None,
     is_starred: Optional[bool] = None,
     today: Optional[bool] = None,
@@ -121,6 +201,9 @@ async def list_articles(
     if folder_id:
         where.append("f.folder_id = ?")
         params.append(folder_id)
+    if category:
+        where.append("(a.category_slug = ? OR a.category = ?)")
+        params.extend([category, category])
     if is_read is not None:
         where.append("a.is_read = ?")
         params.append(1 if is_read else 0)
@@ -137,7 +220,7 @@ async def list_articles(
         effective_likelihood = "all"
     elif likelihood is not None:
         effective_likelihood = likelihood
-    elif today or feed_id or folder_id or is_starred:
+    elif today or feed_id or folder_id or category or is_starred:
         effective_likelihood = "all"
     else:
         effective_likelihood = "likely"
@@ -189,6 +272,8 @@ async def list_articles(
         SELECT a.*, 
                f.title as feed_title,
                f.favicon_url as feed_favicon_url,
+               f.folder_id as folder_id,
+               fl.name as folder_name,
                (SELECT COUNT(*) FROM articles ac WHERE ac.cluster_id = a.cluster_id) as cluster_count,
                (SELECT GROUP_CONCAT(DISTINCT f2.title) 
                 FROM articles ac2 
@@ -196,6 +281,7 @@ async def list_articles(
                 WHERE ac2.cluster_id = a.cluster_id AND ac2.id != a.id) as other_cluster_sources
         FROM articles a
         LEFT JOIN feeds f ON a.feed_id = f.id
+        LEFT JOIN folders fl ON f.folder_id = fl.id
         {where_clause}
         {order_clause}
         LIMIT ? OFFSET ?
@@ -209,8 +295,9 @@ async def list_articles(
     else:
         items = await db.fetch_all(query, tuple(params + [limit, offset]))
 
+    scoring_context = await _load_scoring_context(db)
     for item in items:
-        format_article_dict(item, likely_threshold, high_threshold)
+        format_article_dict(item, likely_threshold, high_threshold, scoring_context=scoring_context)
         
     if effective_dedup:
         items = deduplicate_articles_sync(items)
@@ -258,17 +345,16 @@ async def for_you(
     else:
         actual_is_read = bool(is_read)
 
+    likely_threshold, high_threshold, _, _ = await get_likelihood_thresholds()
     threshold = await get_for_you_threshold()
     offset = (page - 1) * limit
 
-    where = ["a.interest_score >= ?"]
-    params = [threshold]
-
-    where.append("(a.published_at IS NULL OR datetime(a.published_at) >= datetime('now', '-6 months'))")
+    base_where = ["(a.published_at IS NULL OR datetime(a.published_at) >= datetime('now', '-6 months'))"]
+    base_params: list = []
 
     if actual_is_read is not None:
-        where.append("a.is_read = ?")
-        params.append(1 if actual_is_read else 0)
+        base_where.append("a.is_read = ?")
+        base_params.append(1 if actual_is_read else 0)
 
     if dedup:
         subquery_where = ["a2.cluster_id = a.cluster_id"]
@@ -276,13 +362,15 @@ async def for_you(
             subquery_where.append(f"a2.is_read = {1 if actual_is_read else 0}")
 
         subquery_where_str = " AND ".join(subquery_where)
-        where.append(f"""(a.cluster_id IS NULL OR a.id = (
+        base_where.append(f"""(a.cluster_id IS NULL OR a.id = (
             SELECT a2.id FROM articles a2 
             WHERE {subquery_where_str}
             ORDER BY datetime(COALESCE(a2.published_at, a2.fetched_at)) ASC, a2.id ASC 
             LIMIT 1
         ))""")
 
+    where = ["a.interest_score >= ?"] + list(base_where)
+    params = [threshold] + list(base_params)
     where_clause = f"WHERE {' AND '.join(where)}"
     order_clause = "ORDER BY a.published_at DESC, a.id DESC" if sort == "date" else "ORDER BY a.interest_score DESC, a.published_at DESC, a.id DESC"
 
@@ -290,6 +378,8 @@ async def for_you(
         SELECT a.*, 
                f.title as feed_title,
                f.favicon_url as feed_favicon_url,
+               f.folder_id as folder_id,
+               fl.name as folder_name,
                (SELECT COUNT(*) FROM articles ac WHERE ac.cluster_id = a.cluster_id) as cluster_count,
                (SELECT GROUP_CONCAT(DISTINCT f2.title) 
                 FROM articles ac2 
@@ -297,6 +387,7 @@ async def for_you(
                 WHERE ac2.cluster_id = a.cluster_id AND ac2.id != a.id) as other_cluster_sources
         FROM articles a
         LEFT JOIN feeds f ON a.feed_id = f.id
+        LEFT JOIN folders fl ON f.folder_id = fl.id
         {where_clause}
         {order_clause}
         LIMIT ? OFFSET ?
@@ -307,18 +398,78 @@ async def for_you(
     else:
         items = await db.fetch_all(query, tuple(params + [limit, offset]))
 
-    for item in items:
-        format_article_dict(item, likely_threshold=threshold, high_threshold=threshold, default_tier='high')
-
-    if dedup:
-        items = deduplicate_articles_sync(items)
-        items = items[offset : offset + limit]
-
     count_row = await db.fetch_one(
         f"SELECT COUNT(*) as total FROM articles a LEFT JOIN feeds f ON a.feed_id = f.id {where_clause}",
         tuple(params)
     )
     total = count_row['total'] if count_row else 0
+
+    scoring_context = await _load_scoring_context(db)
+
+    # Cold-start / sparse-weight fallback: never return 0 items when unread recent articles exist
+    if total == 0 and actual_is_read is not True:
+        fb_where_clause = f"WHERE {' AND '.join(base_where)}"
+        fb_count_row = await db.fetch_one(
+            f"SELECT COUNT(*) as total FROM articles a LEFT JOIN feeds f ON a.feed_id = f.id {fb_where_clause}",
+            tuple(base_params),
+        )
+        fb_pool_total = int(fb_count_row['total']) if fb_count_row else 0
+        if fb_pool_total > 0:
+            top_cap = max(1, math.ceil(fb_pool_total * 0.35))
+            fb_order = "ORDER BY a.interest_score DESC, a.published_at DESC, a.id DESC"
+            fb_query = f"""
+                SELECT a.*, 
+                       f.title as feed_title,
+                       f.favicon_url as feed_favicon_url,
+                       f.folder_id as folder_id,
+                       fl.name as folder_name,
+                       (SELECT COUNT(*) FROM articles ac WHERE ac.cluster_id = a.cluster_id) as cluster_count,
+                       (SELECT GROUP_CONCAT(DISTINCT f2.title) 
+                        FROM articles ac2 
+                        JOIN feeds f2 ON ac2.feed_id = f2.id 
+                        WHERE ac2.cluster_id = a.cluster_id AND ac2.id != a.id) as other_cluster_sources
+                FROM articles a
+                LEFT JOIN feeds f ON a.feed_id = f.id
+                LEFT JOIN folders fl ON f.folder_id = fl.id
+                {fb_where_clause}
+                {fb_order}
+                LIMIT ?
+            """
+            fb_items = await db.fetch_all(fb_query, tuple(base_params + [top_cap * 3 if dedup else top_cap]))
+            for item in fb_items:
+                format_article_dict(
+                    item,
+                    likely_threshold=likely_threshold,
+                    high_threshold=high_threshold,
+                    scoring_context=scoring_context,
+                )
+            if dedup:
+                fb_items = deduplicate_articles_sync(fb_items)
+            fb_items = fb_items[:top_cap]
+            if sort == "date":
+                fb_items.sort(key=lambda a: (str(a.get("published_at") or ""), int(a.get("id") or 0)), reverse=True)
+            total = fb_pool_total
+            paged_items = fb_items[offset : offset + limit]
+            return {
+                "articles": paged_items,
+                "total": total,
+                "page": page,
+                "limit": limit,
+                "has_more": (page * limit) < total,
+            }
+
+    for item in items:
+        format_article_dict(
+            item,
+            likely_threshold=likely_threshold,
+            high_threshold=high_threshold,
+            default_tier='high',
+            scoring_context=scoring_context,
+        )
+
+    if dedup:
+        items = deduplicate_articles_sync(items)
+        items = items[offset : offset + limit]
 
     return {
         "articles": items,
@@ -342,29 +493,83 @@ def sanitize_fts_query(q: str) -> str:
     return " ".join(f'"{token}"*' for token in tokens)
 
 @router.get("/search", response_model=SearchResponse)
-async def search_articles(q: str, limit: int = 50):
+async def search_articles(
+    q: str,
+    page: int = 1,
+    limit: int = 50,
+    feed_id: Optional[int] = None,
+    folder_id: Optional[int] = None,
+    category: Optional[str] = None,
+    unread_only: bool = False,
+):
+    page = max(1, page)
+    limit = max(1, min(200, limit))
+    offset = (page - 1) * limit
+
     sanitized_q = sanitize_fts_query(q)
     if not sanitized_q:
-        return {"articles": [], "total": 0}
+        return {"articles": [], "total": 0, "page": page, "limit": limit, "has_more": False}
 
     likely_threshold, high_threshold, _, _ = await get_likelihood_thresholds()
 
-    query = """
+    where = ["articles_fts MATCH ?"]
+    params: list = [sanitized_q]
+    if feed_id is not None:
+        where.append("a.feed_id = ?")
+        params.append(feed_id)
+    if folder_id is not None:
+        where.append("f.folder_id = ?")
+        params.append(folder_id)
+    if category:
+        where.append("(a.category_slug = ? OR a.category = ?)")
+        params.extend([category, category])
+    if unread_only:
+        where.append("a.is_read = 0")
+
+    where_sql = " AND ".join(where)
+
+    count_query = f"""
+        SELECT COUNT(*) as total
+        FROM articles_fts
+        JOIN articles a ON articles_fts.rowid = a.id
+        LEFT JOIN feeds f ON a.feed_id = f.id
+        WHERE {where_sql}
+    """
+    count_row = await db.fetch_one(count_query, tuple(params))
+    total = int(count_row["total"]) if count_row and count_row.get("total") else 0
+
+    query = f"""
         SELECT a.*, 
                f.title as feed_title,
-               f.favicon_url as feed_favicon_url
-        FROM articles_fts fts
-        JOIN articles a ON fts.rowid = a.id
+               f.favicon_url as feed_favicon_url,
+               f.folder_id as folder_id,
+               fl.name as folder_name,
+               snippet(articles_fts, -1, '<mark>', '</mark>', '...', 24) as snippet,
+               (SELECT COUNT(*) FROM articles ac WHERE ac.cluster_id = a.cluster_id) as cluster_count,
+               (SELECT GROUP_CONCAT(DISTINCT f2.title) 
+                FROM articles ac2 
+                JOIN feeds f2 ON ac2.feed_id = f2.id 
+                WHERE ac2.cluster_id = a.cluster_id AND ac2.id != a.id) as other_cluster_sources
+        FROM articles_fts
+        JOIN articles a ON articles_fts.rowid = a.id
         LEFT JOIN feeds f ON a.feed_id = f.id
-        WHERE articles_fts MATCH ?
+        LEFT JOIN folders fl ON f.folder_id = fl.id
+        WHERE {where_sql}
         ORDER BY rank
-        LIMIT ?
+        LIMIT ? OFFSET ?
     """
-    items = await db.fetch_all(query, (sanitized_q, limit))
+    items = await db.fetch_all(query, tuple(params + [limit, offset]))
+    scoring_context = await _load_scoring_context(db)
     for item in items:
-        format_article_dict(item, likely_threshold, high_threshold)
+        format_article_dict(item, likely_threshold, high_threshold, scoring_context=scoring_context)
     
-    return {"articles": items, "total": len(items)}
+    return {
+        "articles": items,
+        "total": total,
+        "page": page,
+        "limit": limit,
+        "has_more": (page * limit) < total,
+    }
 
 @router.get("/dedup-status")
 async def dedup_status():
@@ -391,6 +596,8 @@ async def get_article(article_id: int):
         SELECT a.*, 
                f.title as feed_title,
                f.favicon_url as feed_favicon_url,
+               f.folder_id as folder_id,
+               fl.name as folder_name,
                (SELECT COUNT(*) FROM articles ac WHERE ac.cluster_id = a.cluster_id) as cluster_count,
                (SELECT GROUP_CONCAT(DISTINCT f2.title) 
                 FROM articles ac2 
@@ -398,14 +605,12 @@ async def get_article(article_id: int):
                 WHERE ac2.cluster_id = a.cluster_id AND ac2.id != a.id) as other_cluster_sources
         FROM articles a
         LEFT JOIN feeds f ON a.feed_id = f.id
+        LEFT JOIN folders fl ON f.folder_id = fl.id
         WHERE a.id = ?
     """, (article_id,))
-    if item:
-        format_article_dict(item, likely_threshold, high_threshold)
+    if not item:
+        raise HTTPException(status_code=404, detail="Article not found")
+    scoring_context = await _load_scoring_context(db)
+    format_article_dict(item, likely_threshold, high_threshold, scoring_context=scoring_context)
     return item
-
-@router.get("/{article_id}/boards", response_model=ArticleBoardsResponse)
-async def get_article_boards_endpoint(article_id: int):
-    from .boards import get_article_boards
-    return await get_article_boards(article_id)
 

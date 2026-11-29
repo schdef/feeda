@@ -84,7 +84,15 @@ export function DiscoverView() {
   }, []);
 
   useEffect(() => {
-    fetchSuggestions();
+    let isMounted = true;
+    Promise.resolve().then(() => {
+      if (isMounted) {
+        fetchSuggestions();
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
   }, [fetchSuggestions]);
 
   const handleBack = () => {
@@ -175,54 +183,59 @@ export function DiscoverView() {
     }
   };
 
-  const isSubscribed = (url?: string | null, title?: string | null, siteUrl?: string | null) => {
-    if (!url && !title && !siteUrl) return false;
-    const normUrl = normalizeFeedUrl(url);
-    const hostUrl = getHostname(url);
-    const normTitle = (title || '').trim().toLowerCase();
-    const normSite = normalizeFeedUrl(siteUrl);
-    const hostSite = getHostname(siteUrl);
+  const isSubscribed = useCallback(
+    (url?: string | null, title?: string | null, siteUrl?: string | null) => {
+      if (!url && !title && !siteUrl) return false;
+      const normUrl = normalizeFeedUrl(url);
+      const hostUrl = getHostname(url);
+      const normTitle = (title || '').trim().toLowerCase();
+      const normSite = normalizeFeedUrl(siteUrl);
+      const hostSite = getHostname(siteUrl);
 
-    return feeds.some(f => {
-      const fUrl = normalizeFeedUrl(f.url);
-      const fHostUrl = getHostname(f.url);
-      const fSite = normalizeFeedUrl(f.site_url);
-      const fHostSite = getHostname(f.site_url);
-      const fTitle = (f.title || '').trim().toLowerCase();
+      return feeds.some((f) => {
+        const fUrl = normalizeFeedUrl(f.url);
+        const fHostUrl = getHostname(f.url);
+        const fSite = normalizeFeedUrl(f.site_url);
+        const fHostSite = getHostname(f.site_url);
+        const fTitle = (f.title || '').trim().toLowerCase();
 
-      // Exact or normalized URL match
-      if (normUrl && fUrl && (normUrl === fUrl || normUrl.startsWith(fUrl) || fUrl.startsWith(normUrl))) {
-        return true;
-      }
-
-      // Hostname match on same domain
-      if (hostUrl && fHostUrl && hostUrl === fHostUrl) {
-        if (normUrl === fUrl) return true;
-        const pathA = normUrl.split('/').slice(1).join('/');
-        const pathB = fUrl.split('/').slice(1).join('/');
-        if (pathA && pathB && (pathA === pathB || pathA.startsWith(pathB) || pathB.startsWith(pathA))) {
+        // Exact or normalized URL match
+        if (normUrl && fUrl && (normUrl === fUrl || normUrl.startsWith(fUrl) || fUrl.startsWith(normUrl))) {
           return true;
         }
-      }
 
-      // Site URL match
-      if (normSite && fSite && normSite === fSite) return true;
-      if (hostSite && fHostSite && hostSite === fHostSite) return true;
+        // Hostname match on same domain
+        if (hostUrl && fHostUrl && hostUrl === fHostUrl) {
+          if (normUrl === fUrl) return true;
+          const pathA = normUrl.split('/').slice(1).join('/');
+          const pathB = fUrl.split('/').slice(1).join('/');
+          if (pathA && pathB && (pathA === pathB || pathA.startsWith(pathB) || pathB.startsWith(pathA))) {
+            return true;
+          }
+        }
 
-      // Title match
-      if (normTitle && fTitle && normTitle.length > 2 && normTitle === fTitle) {
-        return true;
-      }
+        // Site URL match
+        if (normSite && fSite && normSite === fSite) return true;
+        if (hostSite && fHostSite && hostSite === fHostSite) return true;
 
-      return false;
-    });
-  };
+        // Title match
+        if (normTitle && fTitle && normTitle.length > 2 && normTitle === fTitle) {
+          return true;
+        }
+
+        return false;
+      });
+    },
+    [feeds]
+  );
 
   const visibleSuggestions = useMemo<any[]>(() => {
     return suggestions.filter(
-      feed => !isSubscribed(feed.url || feed.feed_url, feed.title, feed.site || feed.site_url) && !feed.is_subscribed
+      (feed) =>
+        !isSubscribed(feed.url || feed.feed_url, feed.title, feed.site || feed.site_url) &&
+        !feed.is_subscribed
     );
-  }, [suggestions, feeds]);
+  }, [suggestions, isSubscribed]);
 
   const handleAddFeed = async (feedItem: any) => {
     const feedUrl = feedItem.url || feedItem.feed_url;
@@ -314,7 +327,7 @@ export function DiscoverView() {
         })}
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto pb-24 md:pb-6">
         {isSearchActive ? (
           /* Search Results Section */
           <div>

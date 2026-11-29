@@ -9,14 +9,11 @@ from urllib.parse import urlparse
 import httpx
 
 from ..database import db
+from .ranker import STOP_WORDS
 
 logger = logging.getLogger(__name__)
 
-STOP_TERMS = {
-    'http', 'https', 'www', 'com', 'org', 'net', 'html', 'item', 'url',
-    'article', 'comments', 'points', 'feed', 'rss', 'xml', 'title', 'link',
-    'and', 'the', 'for', 'with', 'from', 'about', 'von', 'und', 'die', 'der', 'das'
-}
+STOP_TERMS = STOP_WORDS
 
 CURATED_FALLBACK_FEEDS: List[Dict[str, Any]] = [
     {

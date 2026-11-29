@@ -81,23 +81,38 @@ export async function getArticlesOffline(options?: {
 }): Promise<Article[]> {
   try {
     const db = await getDb();
-    const tx = db.transaction('articles', 'readonly');
-    const store = tx.objectStore('articles');
-    const request = store.getAll();
+    const needsFolderJoin = options?.folderId !== undefined && options?.folderId !== null;
+    const storeNames: string[] = needsFolderJoin ? ['articles', 'feeds'] : ['articles'];
+    const tx = db.transaction(storeNames, 'readonly');
+    const articlesReq = tx.objectStore('articles').getAll();
+    const feedsReq = needsFolderJoin ? tx.objectStore('feeds').getAll() : null;
 
     return new Promise((resolve) => {
-      request.onsuccess = () => {
-        let results = (request.result as Article[]) || [];
+      tx.oncomplete = () => {
+        let results = (articlesReq.result as Article[]) || [];
 
-        // Apply filters
+        if (needsFolderJoin && feedsReq) {
+          const cachedFeeds = (feedsReq.result as Feed[]) || [];
+          const folderFeedIds = new Set<number>(
+            cachedFeeds
+              .filter((f) => f.folder_id === options?.folderId)
+              .map((f) => f.id)
+          );
+          results = results.filter((a) => {
+            const cachedFolderId = (a as Article & { folder_id?: number | null }).folder_id;
+            return folderFeedIds.has(a.feed_id) || cachedFolderId === options?.folderId;
+          });
+        }
+
+        // Apply remaining filters
         if (options?.feedId) {
-          results = results.filter(a => a.feed_id === options.feedId);
+          results = results.filter((a) => a.feed_id === options.feedId);
         }
         if (options?.isRead !== undefined) {
-          results = results.filter(a => a.is_read === options.isRead);
+          results = results.filter((a) => a.is_read === options.isRead);
         }
         if (options?.isStarred) {
-          results = results.filter(a => a.is_starred);
+          results = results.filter((a) => a.is_starred);
         }
 
         // Sort by published_at DESC
@@ -113,7 +128,7 @@ export async function getArticlesOffline(options?: {
 
         resolve(results);
       };
-      request.onerror = () => resolve([]);
+      tx.onerror = () => resolve([]);
     });
   } catch (err) {
     console.warn('[OfflineDB] Error getting articles:', err);
@@ -134,6 +149,11 @@ export async function updateArticleOffline(id: number, updates: Partial<Article>
         store.put(updated);
       }
     };
+
+    return new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
   } catch (err) {
     console.warn('[OfflineDB] Error updating article:', err);
   }
@@ -150,6 +170,11 @@ export async function saveFeedsAndFoldersOffline(feeds: Feed[], folders: Folder[
 
     for (const feed of feeds) feedStore.put(feed);
     for (const folder of folders) folderStore.put(folder);
+
+    return new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
   } catch (err) {
     console.warn('[OfflineDB] Error saving feeds/folders:', err);
   }
@@ -180,15 +205,21 @@ export async function getFeedsAndFoldersOffline(): Promise<{ feeds: Feed[]; fold
 
 // ---------------- Outbox (Offline Action Queue) ---------------- //
 
+export type OutboxAction = 'read' | 'unread' | 'mark_unread' | 'star' | 'vote' | 'board_note';
+
 export interface OutboxItem {
   id?: number;
-  action: 'read' | 'unread' | 'star' | 'vote';
+  action: OutboxAction;
   articleId: number;
   payload?: any;
   createdAt: number;
 }
 
-export async function queueOfflineAction(action: 'read' | 'unread' | 'star' | 'vote', articleId: number, payload?: any): Promise<void> {
+export async function queueOfflineAction(
+  action: OutboxAction,
+  articleId: number,
+  payload?: any
+): Promise<void> {
   try {
     const db = await getDb();
     const tx = db.transaction('outbox', 'readwrite');
@@ -198,6 +229,11 @@ export async function queueOfflineAction(action: 'read' | 'unread' | 'star' | 'v
       articleId,
       payload,
       createdAt: Date.now(),
+    });
+
+    return new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
     });
   } catch (err) {
     console.warn('[OfflineDB] Error queuing action:', err);
@@ -225,6 +261,11 @@ export async function removeOutboxItem(id: number): Promise<void> {
     const db = await getDb();
     const tx = db.transaction('outbox', 'readwrite');
     tx.objectStore('outbox').delete(id);
+
+    return new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
   } catch (err) {
     console.warn('[OfflineDB] Error deleting outbox item:', err);
   }

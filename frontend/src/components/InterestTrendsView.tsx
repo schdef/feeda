@@ -53,7 +53,7 @@ export function InterestTrendsView() {
     <div className="flex flex-col h-full bg-gray-950 text-gray-200 overflow-hidden">
       {/* 1. Header matching Feeda's header standard */}
       <header className="px-4 py-3 border-b border-gray-900 bg-gray-950/90 backdrop-blur-md sticky top-0 z-20 shrink-0">
-        <div className="w-full flex items-center justify-between gap-3">
+        <div className="w-full flex flex-wrap items-center justify-between gap-2.5">
           {/* Left: Mobile drawer button + Title */}
           <div className="flex items-center gap-3 min-w-0">
             <button 
@@ -83,9 +83,9 @@ export function InterestTrendsView() {
           </div>
 
           {/* Right: Period Selector Pills & Refresh */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
             {/* Time Window Pills */}
-            <div className="flex items-center bg-gray-900/90 p-1 rounded-xl border border-gray-800">
+            <div className="flex flex-wrap items-center bg-gray-900/90 p-1 rounded-xl border border-gray-800">
               {periods.map((p) => {
                 const isActive = trendsPeriod === p.key;
                 return (
@@ -123,7 +123,7 @@ export function InterestTrendsView() {
       {/* 2. Sub-Header: Segmented Primary Tabs */}
       <div className="px-4 py-2.5 border-b border-gray-900/80 bg-gray-950/70 shrink-0 flex flex-wrap items-center justify-between gap-3">
         {/* Clean Tab Selector: ⚡ Surge Radar | 🧠 Neural Map | 🔍 Model Inspector */}
-        <div className="flex items-center gap-1.5 bg-gray-900/90 p-1 rounded-xl border border-gray-800">
+        <div className="flex flex-wrap items-center gap-1.5 bg-gray-900/90 p-1 rounded-xl border border-gray-800 max-w-full">
           <button
             onClick={() => setActiveTrendsTab('radar')}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
@@ -163,7 +163,7 @@ export function InterestTrendsView() {
       </div>
 
       {/* 3. Scrollable Content Area */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 pt-4 pb-24 md:pb-6 space-y-4">
         {/* Demo Mode Notification Banner */}
         {isDemo && (
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-gradient-to-r from-blue-950/40 to-indigo-950/40 border border-blue-800/40 text-xs text-blue-200">

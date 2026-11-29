@@ -16,29 +16,38 @@ DEFAULT_MODELS = ["nvidia/nemotron-3.5-lightning:free", "liquid/lfm-2.5-2.6b:fre
 KNOWN_ENTITIES = {
     # Automotive / Clean Energy
     "tesla", "cybertruck", "model 3", "model y", "model s", "model x", "roadster", "optimus", "supercharger",
-    "rivian", "r1t", "r1s", "lucid", "byd", "ford", "gm", "general motors", "chevrolet", "volkswagen",
-    "bmw", "mercedes", "audi", "porsche", "toyota", "honda", "hyundai", "kia", "waymo", "cruise", "zoox",
+    "rivian", "r1t", "r1s", "lucid", "byd", "ford", "gm", "general motors", "chevrolet", "volkswagen", "vw",
+    "bmw", "mercedes", "mercedes-benz", "audi", "porsche", "toyota", "honda", "hyundai", "kia", "waymo", "cruise", "zoox",
+    "elektroauto", "e-auto", "bosch", "siemens", "deutsche bahn", "lufthansa",
     # Big Tech / Platforms
     "apple", "iphone", "ipad", "macbook", "mac", "vision pro", "airpods", "apple watch", "ios", "macos",
-    "google", "android", "pixel", "gemini", "deepmind", "youtube", "chrome", "chromebook", "waymo",
+    "google", "android", "pixel", "gemini", "deepmind", "youtube", "chrome", "chromebook",
     "microsoft", "windows", "copilot", "xbox", "surface", "azure", "office 365",
     "meta", "facebook", "instagram", "threads", "whatsapp", "quest", "llama",
     "amazon", "aws", "alexa", "kindle", "prime",
+    "sap", "telekom", "deutsche telekom", "infineon", "allianz", "bayer", "basf",
     # AI & Semiconductors
+    "ai", "ki", "künstliche intelligenz", "halbleiter",
     "openai", "chatgpt", "gpt-4", "gpt-4o", "gpt-5", "sora", "dall-e", "o1", "o3",
     "anthropic", "claude", "nvidia", "cuda", "geforce", "rtx", "blackwell", "hopper",
     "intel", "amd", "radeon", "ryzen", "qualcomm", "snapdragon", "arm", "tsmc", "asml",
     "deepseek", "mistral", "perplexity", "hugging face", "stability ai", "midjourney",
     # Space & Defense
-    "spacex", "starlink", "falcon 9", "starship", "nasa", "esa", "boeing", "blue origin",
-    # Social / Web / Dev
+    "spacex", "starlink", "falcon 9", "starship", "nasa", "esa", "boeing", "blue origin", "fraunhofer", "max planck",
+    # Social / Web / Dev / German Media
     "twitter", "x.com", "tiktok", "bytedance", "reddit", "github", "gitlab", "discord",
     "spotify", "netflix", "uber", "airbnb", "stripe", "paypal", "salesforce", "oracle",
+    "heise", "golem", "t3n", "spiegel", "tagesschau", "ard", "zdf", "handelsblatt",
+    # Crypto & Web3
+    "bitcoin", "btc", "ethereum", "eth", "solana", "coinbase", "binance", "kraken", "tether", "usdc", "lightning", "web3", "defi",
+    # Smart Home & Maker
+    "smart home", "home assistant", "zigbee", "matter", "mqtt", "esp32", "arduino", "raspberry pi", "knx", "bambu lab", "prusa",
     # Prominent Figures
     "elon musk", "sam altman", "jensen huang", "tim cook", "satya nadella", "sundar pichai",
     "mark zuckerberg", "jeff bezos", "bill gates", "donald trump", "joe biden",
-    # Agencies / Institutions
-    "doj", "sec", "ftc", "fcc", "fda", "epa", "cisa", "fbi", "eu", "european commission", "federal reserve"
+    # Agencies / Institutions / Compliance
+    "doj", "sec", "ftc", "fcc", "fda", "epa", "cisa", "fbi", "eu", "european commission", "federal reserve",
+    "bundesregierung", "bundestag", "bundeskartellamt", "bsi", "bafin", "datenschutz", "dsgvo", "gdpr", "nato"
 }
 
 # Aliases and entity normalizations
@@ -60,62 +69,78 @@ ENTITY_ALIASES = {
     "cyber truck": "cybertruck",
     "star link": "starlink",
     "deep mind": "deepmind",
-    "mac book": "macbook"
+    "mac book": "macbook",
+    "künstliche intelligenz": "ai",
+    "kuenstliche intelligenz": "ai",
+    "künstlicher intelligenz": "ai",
+    "ki": "ai",
+    "e-auto": "elektroauto",
+    "e-autos": "elektroauto",
+    "elektroautos": "elektroauto",
+    "vw": "volkswagen",
+    "mercedes-benz": "mercedes",
+    "dsgvo": "datenschutz",
+    "gdpr": "datenschutz",
+    "btc": "bitcoin",
+    "eth": "ethereum",
+    "raspi": "raspberry pi",
+    "smarthome": "smart home"
 }
 
 # Semantic Action Clusters mapping actions to broad event categories
 ACTION_CLUSTERS = {
     "production_halt_reduce": {
         "wind_down": [r"\bwind(?:ing|s)?\s+down\b", r"\bwound\s+down\b", r"\bwind-down\b"],
-        "production_cut": [r"\b(?:production|output)\s+cuts?\b", r"\bcut(?:ting|s)?\s+(?:production|output)\b", r"\bslash(?:ing|es)?\s+(?:production|output)\b"],
-        "pause": [r"\bpaus(?:ing|e|es|ed)\b", r"\bhalt(?:ing|s|ed)?\b", r"\bfreez(?:ing|e|es|ed)\b", r"\bstandstill\b"],
-        "slow_down": [r"\bslow(?:ing|s)?\s+down\b", r"\bslowdown\b"],
-        "shut_down": [r"\bshut(?:ting|s)?\s+down\b", r"\bshutdown\b"],
-        "cut": [r"\bcuts?\b", r"\bcutting\b", r"\bslash(?:ing|es|ed)?\b", r"\breduc(?:ing|e|es|ed|tion)\b"],
-        "delay": [r"\bdelay(?:ing|s|ed)?\b", r"\bpostpon(?:ing|e|es|ed)\b", r"\bpush(?:ing|es|ed)?\s+back\b"],
-        "cancel": [r"\bcancel(?:l)?(?:ing|s|ed|ation)?\b", r"\bscrap(?:ping|s|ped)?\b", r"\bditch(?:ing|es|ed)?\b"],
-        "stop": [r"\bstop(?:ping|s|ped)?\b", r"\bceas(?:ing|e|es|ed)\b"]
+        "production_cut": [r"\b(?:production|output)\s+cuts?\b", r"\bcut(?:ting|s)?\s+(?:production|output)\b", r"\bslash(?:ing|es)?\s+(?:production|output)\b", r"\bproduktionskürzung(?:en)?\b"],
+        "pause": [r"\bpaus(?:ing|e|es|ed)\b", r"\bhalt(?:ing|s|ed)?\b", r"\bfreez(?:ing|e|es|ed)\b", r"\bstandstill\b", r"\bpausier(?:t|en|te)?\b", r"\beinstell(?:t|en|te)\b"],
+        "slow_down": [r"\bslow(?:ing|s)?\s+down\b", r"\bslowdown\b", r"\bdrossel(?:t|n|te)?\b"],
+        "shut_down": [r"\bshut(?:ting|s)?\s+down\b", r"\bshutdown\b", r"\bschließ(?:t|en)\b"],
+        "cut": [r"\bcuts?\b", r"\bcutting\b", r"\bslash(?:ing|es|ed)?\b", r"\breduc(?:ing|e|es|ed|tion)\b", r"\bkürz(?:t|en|te)?\b", r"\bsenk(?:t|en|te)?\b"],
+        "delay": [r"\bdelay(?:ing|s|ed)?\b", r"\bpostpon(?:ing|e|es|ed)\b", r"\bpush(?:ing|es|ed)?\s+back\b", r"\bverzöger(?:t|n|te)?\b", r"\bverschieb(?:t|en)\b", r"\bverschoben\b"],
+        "cancel": [r"\bcancel(?:l)?(?:ing|s|ed|ation)?\b", r"\bscrap(?:ping|s|ped)?\b", r"\bditch(?:ing|es|ed)?\b", r"\bstornier(?:t|en|te)?\b", r"\babsag(?:t|en|te)\b", r"\babgebrochen\b"],
+        "stop": [r"\bstop(?:ping|s|ped)?\b", r"\bceas(?:ing|e|es|ed)\b", r"\bstopp(?:t|en|te)?\b", r"\bbeendet\b"]
     },
     "product_launch_release": {
-        "launch": [r"\blaunch(?:ing|es|ed)?\b"],
-        "release": [r"\breleas(?:ing|e|es|ed)\b"],
-        "unveil": [r"\bunveil(?:ing|s|ed)?\b"],
-        "announce": [r"\bannounc(?:ing|e|es|ed|ement)\b"],
+        "launch": [r"\blaunch(?:ing|es|ed)?\b", r"\bstartet?\b", r"\blancier(?:t|en|te)?\b"],
+        "release": [r"\breleas(?:ing|e|es|ed)\b", r"\bveröffentlich(?:t|en|te)?\b", r"\berschein(?:t|en)\b"],
+        "unveil": [r"\bunveil(?:ing|s|ed)?\b", r"\bvorstell(?:t|en|te)?\b", r"\bstellt\s+vor\b", r"\bpräsentier(?:t|en|te)?\b", r"\benthüll(?:t|en|te)?\b"],
+        "announce": [r"\bannounc(?:ing|e|es|ed|ement)\b", r"\bkündig(?:t|en|te)\b", r"\bangekündigt\b"],
         "debut": [r"\bdebut(?:ing|s|ed)?\b"],
-        "roll_out": [r"\broll(?:ing|s)?\s+out\b", r"\brollout\b"],
+        "roll_out": [r"\broll(?:ing|s)?\s+out\b", r"\brollout\b", r"\brollt\s+aus\b", r"\bausgerollt\b"],
         "reveal": [r"\breveal(?:ing|s|ed)?\b"],
-        "ship": [r"\bship(?:ping|s|ped)?\b"]
+        "ship": [r"\bship(?:ping|s|ped)?\b", r"\bliefer(?:t|n|te)\s+aus\b"]
     },
     "business_deal": {
-        "acquire": [r"\bacquir(?:ing|e|es|ed|isition)\b", r"\bbuyout\b", r"\btakeover\b"],
-        "buy": [r"\bbuy(?:ing|s)?\b", r"\bbought\b", r"\bpurchas(?:ing|e|es|ed)\b"],
-        "invest": [r"\binvest(?:ing|s|ed|ment)?\b", r"\bfund(?:ing|ed|s)?\b"],
-        "raise": [r"\brais(?:ing|e|es|ed)\b", r"\bround\b"],
-        "partner": [r"\bpartner(?:ing|s|ed|ship)?\b", r"\bdeal\b", r"\balliance\b"],
-        "sell": [r"\bsell(?:ing|s)?\b", r"\bsold\b", r"\bdivest(?:ing|s|ed|ment)?\b"]
+        "acquire": [r"\bacquir(?:ing|e|es|ed|isition)\b", r"\bbuyout\b", r"\btakeover\b", r"\bübernimmt\b", r"\bübernahm\b", r"\bübernommen\b", r"\bübernahme\b"],
+        "buy": [r"\bbuy(?:ing|s)?\b", r"\bbought\b", r"\bpurchas(?:ing|e|es|ed)\b", r"\bkauf(?:t|en|te)?\b"],
+        "invest": [r"\binvest(?:ing|s|ed|ment)?\b", r"\bfund(?:ing|ed|s)?\b", r"\binvestier(?:t|en|te)?\b", r"\bfinanzier(?:t|en|te|ung)?\b"],
+        "raise": [r"\brais(?:ing|e|es|ed)\b", r"\bround\b", r"\bfinanzierungsrunde\b"],
+        "partner": [r"\bpartner(?:ing|s|ed|ship)?\b", r"\bdeal\b", r"\balliance\b", r"\bkooperier(?:t|en|te)?\b", r"\bpartnerschaft\b"],
+        "sell": [r"\bsell(?:ing|s)?\b", r"\bsold\b", r"\bdivest(?:ing|s|ed|ment)?\b", r"\bverkauf(?:t|en|te)?\b"]
     },
     "legal_regulatory": {
-        "sue": [r"\bsu(?:ing|es|ed)?\b", r"\blawsuit\b", r"\blitigat(?:ing|ion)\b"],
-        "investigate": [r"\binvestigat(?:ing|e|es|ed|ion)\b", r"\bprobe(?:ing|s|ed)?\b", r"\binquiry\b"],
-        "fine": [r"\bfine(?:ing|s|ed)?\b", r"\bpenalt(?:y|ies)\b"],
-        "ban": [r"\bban(?:ning|s|ned)?\b", r"\bblock(?:ing|s|ed)?\b"],
-        "indict": [r"\bindict(?:ing|s|ed|ment)\b", r"\bcharg(?:ing|e|es|ed)\b"]
+        "sue": [r"\bsu(?:ing|es|ed)?\b", r"\blawsuit\b", r"\blitigat(?:ing|ion)\b", r"\bklag(?:t|en|te|e)\b", r"\bverklag(?:t|en|te)?\b"],
+        "investigate": [r"\binvestigat(?:ing|e|es|ed|ion)\b", r"\bprobe(?:ing|s|ed)?\b", r"\binquiry\b", r"\bermittel(?:t|n|te)?\b", r"\buntersuch(?:t|en|te|ung)?\b", r"\bprüf(?:t|en|te)?\b"],
+        "fine": [r"\bfine(?:ing|s|ed)?\b", r"\bpenalt(?:y|ies)\b", r"\bbußgeld\b", r"\bstrafe\b", r"\bverurteilt\b"],
+        "ban": [r"\bban(?:ning|s|ned)?\b", r"\bblock(?:ing|s|ed)?\b", r"\bverbiet(?:et|en)\b", r"\bverboten\b", r"\bsperr(?:t|en|te)?\b"],
+        "indict": [r"\bindict(?:ing|s|ed|ment)\b", r"\bcharg(?:ing|e|es|ed)\b", r"\banklag(?:e|t|en)\b"]
     },
     "workforce_leadership": {
-        "layoff": [r"\blay(?:ing)?\s+off\b", r"\blayoffs?\b", r"\bcut(?:ting)?\s+jobs\b", r"\bjob\s+cuts\b"],
-        "resign": [r"\bresign(?:ing|s|ed|ation)?\b", r"\bstep(?:ping|s)?\s+down\b", r"\bdeparts?\b"],
+        "layoff": [r"\blay(?:ing)?\s+off\b", r"\blayoffs?\b", r"\bcut(?:ting)?\s+jobs\b", r"\bjob\s+cuts\b", r"\bentlässt\b", r"\bentlassung(?:en)?\b", r"\bstellenabbau\b"],
+        "resign": [r"\bresign(?:ing|s|ed|ation)?\b", r"\bstep(?:ping|s)?\s+down\b", r"\bdeparts?\b", r"\btritt\s+zurück\b", r"\brücktritt\b"],
         "fire": [r"\bfir(?:ing|e|es|ed)\b", r"\boust(?:ing|ed|s)?\b"],
-        "hire": [r"\bhir(?:ing|e|es|ed)\b", r"\bappoint(?:ing|s|ed|ment)?\b"]
+        "hire": [r"\bhir(?:ing|e|es|ed)\b", r"\bappoint(?:ing|s|ed|ment)?\b", r"\bberuf(?:t|en)\b", r"\bernenn(?:t|en)\b"]
     },
     "security_incident": {
-        "leak": [r"\bleak(?:ing|s|ed)?\b", r"\bmemo\b", r"\bleaked\s+memo\b"],
-        "hack": [r"\bhack(?:ing|ed|er|s)?\b", r"\bbreach(?:ing|ed|es)?\b"],
-        "vulnerability": [r"\bvulnerabilit(?:y|ies)\b", r"\bflaw\b", r"\bexploit(?:ing|ed|s)?\b", r"\bzero-day\b"],
-        "outage": [r"\boutage\b", r"\bdown\b", r"\bcrash(?:ing|ed|es)?\b"]
+        "leak": [r"\bleak(?:ing|s|ed)?\b", r"\bmemo\b", r"\bleaked\s+memo\b", r"\bdatenleck(?:s)?\b"],
+        "hack": [r"\bhack(?:ing|ed|er|s)?\b", r"\bbreach(?:ing|ed|es)?\b", r"\bgehackt\b", r"\bcyberangriff(?:e|en)?\b"],
+        "vulnerability": [r"\bvulnerabilit(?:y|ies)\b", r"\bflaw\b", r"\bexploit(?:ing|ed|s)?\b", r"\bzero-day\b", r"\bsicherheitslücke(?:n)?\b", r"\bschwachstelle(?:n)?\b"],
+        "warn": [r"\bwarn(?:s|ed|ing|t|en|te|ung)?\b"],
+        "outage": [r"\boutage\b", r"\bdown\b", r"\bcrash(?:ing|ed|es)?\b", r"\bstörung(?:en)?\b", r"\bausfall\b"]
     },
     "recall_safety": {
-        "recall": [r"\brecall(?:ing|s|ed)?\b"],
-        "defect": [r"\bdefect(?:ive|s)?\b", r"\bsafety\s+(?:hazard|issue|concern)\b"]
+        "recall": [r"\brecall(?:ing|s|ed)?\b", r"\brückruf(?:e|en)?\b", r"\bruft\s+zurück\b"],
+        "defect": [r"\bdefect(?:ive|s)?\b", r"\bsafety\s+(?:hazard|issue|concern)\b", r"\bmangel\b", r"\bdefekt(?:e)?\b"]
     }
 }
 
@@ -126,7 +151,9 @@ STOP_WORDS = {
     'mit', 'auf', 'von', 'den', 'dem', 'ein', 'eine', 'einer', 'eines', 'einem',
     'einen', 'ist', 'sind', 'war', 'nicht', 'wie', 'als', 'ueber', 'über',
     'nach', 'bei', 'aus', 'durch', 'oder', 'aber', 'auch', 'zur', 'zum',
-    'sich', 'dass', 'has', 'had', 'been', 'about', 'after', 'again', 'against',
+    'sich', 'dass', 'wird', 'werden', 'wurde', 'wurden', 'worden', 'heute',
+    'mehr', 'bereits', 'sowie', 'schon', 'könnte', 'koennte', 'unter', 'zwischen',
+    'has', 'had', 'been', 'about', 'after', 'again', 'against',
     'all', 'any', 'could', 'did', 'does', 'doing', 'down', 'each', 'few',
     'more', 'most', 'other', 'over', 'same', 'some', 'such', 'than', 'too',
     'very', 'what', 'when', 'where', 'which', 'while', 'who', 'whom', 'why',
@@ -231,7 +258,7 @@ def extract_keypoints(text: str, max_points: int = 5) -> List[str]:
         return []
 
     cleaned = clean_html_text(text).lower()
-    tokens = re.findall(r'(?u)\b[a-z0-9_-]{3,}\b', cleaned)
+    tokens = re.findall(r'(?u)\b[a-z0-9äöüß_-]{3,}\b', cleaned)
     filtered = []
     for t in tokens:
         if t not in STOP_WORDS and not t.isdigit() and len(t) >= 3:
@@ -534,8 +561,8 @@ def are_ai_summaries_duplicate(sum1: Optional[str], sum2: Optional[str], t1: str
     if c1 == c2:
         return True
 
-    words1 = set(re.findall(r'(?u)\b[a-z0-9_-]{3,}\b', c1)) - STOP_WORDS
-    words2 = set(re.findall(r'(?u)\b[a-z0-9_-]{3,}\b', c2)) - STOP_WORDS
+    words1 = set(re.findall(r'(?u)\b[a-z0-9äöüß_-]{3,}\b', c1)) - STOP_WORDS
+    words2 = set(re.findall(r'(?u)\b[a-z0-9äöüß_-]{3,}\b', c2)) - STOP_WORDS
 
     if not words1 or not words2:
         return False

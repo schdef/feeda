@@ -18,6 +18,8 @@ export interface Feed {
   last_polled_at: string | null;
   error_count: number;
   last_error: string | null;
+  is_paused?: boolean;
+  consecutive_failures?: number;
   unread_count: number;
   created_at: string;
 }
@@ -50,6 +52,10 @@ export interface Article {
   category?: string | null;
   category_slug?: string | null;
   category_emoji?: string | null;
+  audio_url?: string | null;
+  audio_duration?: string | null;
+  score_reasons?: string[];
+  snippet?: string | null;
 }
 
 export interface Board {
@@ -80,6 +86,95 @@ export interface ArticleListResponse {
   page: number;
   limit: number;
   has_more: boolean;
+}
+
+export interface SearchResponse {
+  articles: Article[];
+  total: number;
+  page?: number;
+  limit?: number;
+  has_more?: boolean;
+}
+
+export interface ArticleQueryParams {
+  feed_id?: number;
+  folder_id?: number;
+  is_read?: boolean;
+  is_starred?: boolean;
+  today?: boolean;
+  sort?: SortMode;
+  page?: number;
+  limit?: number;
+  likelihood?: LikelihoodFilter;
+  dedup?: boolean;
+  category?: string;
+}
+
+export interface SearchArticlesOptions {
+  page?: number;
+  limit?: number;
+  feed_id?: number;
+  folder_id?: number;
+  category?: string;
+  unread_only?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface MarkAllReadParams {
+  feed_id?: number;
+  folder_id?: number;
+  older_than?: string;
+  days?: number;
+  filter_view?: string;
+  search_query?: string;
+  category?: string;
+}
+
+export interface MarkAllReadResponse {
+  status: string;
+  marked_count: number;
+  article_ids: number[];
+}
+
+export interface AppSettings {
+  retention_days: number;
+  scroll_mark_read: boolean;
+  show_ai_tldr: boolean;
+  proxy_fallback_enabled: boolean;
+  db_size_bytes: number;
+  last_maintenance_at: string | null;
+  unhealthy_feed_count: number;
+}
+
+export interface AppSettingsUpdate {
+  retention_days?: number;
+  scroll_mark_read?: boolean;
+  show_ai_tldr?: boolean;
+  proxy_fallback_enabled?: boolean;
+}
+
+export interface MaintenanceResult {
+  deleted_articles: number;
+  deleted_clusters: number;
+  pruned_terms: number;
+  ran_at: string;
+}
+
+export interface FeedHealthResponse {
+  total_feeds: number;
+  healthy_count: number;
+  erroring_count: number;
+  paused_count: number;
+  feeds: Feed[];
+}
+
+export interface ToastMessage {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void | Promise<void>;
+  durationMs?: number;
 }
 
 export interface Stats {

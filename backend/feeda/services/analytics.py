@@ -26,10 +26,14 @@ from feeda.services.interest_grouper import (
     ALL_TOPICS,
 )
 from feeda.services.ranker import (
+    ACTION_WEIGHTS,
+    DECAY_FACTOR,
     extract_terms,
+    stem_term,
     update_term_weights,
     update_feed_affinity,
     STOP_WORDS,
+    _lookup_term_net,
 )
 from feeda.services.ai_summary import (
     extract_entities,
@@ -38,23 +42,6 @@ from feeda.services.ai_summary import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Standard action weights matching ranker.py
-ACTION_WEIGHTS: Dict[str, float] = {
-    "save_to_board": 4.0,
-    "star": 3.5,
-    "open_website": 3.0,
-    "click_through": 2.5,
-    "open_article": 2.0,
-    "vote_up": 2.0,
-    "read_long": 1.5,
-    "read": 1.5,
-    "read_medium": 0.5,
-    "skip": -0.2,
-    "read_short": -0.5,
-    "unstar": -1.0,
-    "vote_down": -3.0,
-}
 
 # Display name normalizations for topics and entities
 DISPLAY_NAMES: Dict[str, str] = {
@@ -277,25 +264,6 @@ def extract_category_hot_topics(
             unique_topics.append(item)
         if len(unique_topics) >= limit:
             break
-
-    # If category has fewer than limit, fill with default curated taxonomy entities
-    if len(unique_topics) < limit and cat_slug in TOPIC_CATALOG:
-        cat_def = TOPIC_CATALOG[cat_slug]
-        fallback_candidates = list(cat_def.get("entities", [])) + list(cat_def.get("keywords", []))
-        for fb in fallback_candidates:
-            fb_name = format_topic_name(fb)
-            if fb_name not in seen_names:
-                seen_names.add(fb_name)
-                unique_topics.append(
-                    TopicTrendItem(
-                        name=fb_name,
-                        count=max(1, len(articles) // 2 or 1),
-                        avg_dwell=42.0,
-                        score=round(4.5 + len(unique_topics) * 0.5, 1),
-                    )
-                )
-            if len(unique_topics) >= limit:
-                break
 
     return unique_topics[:limit]
 
@@ -764,9 +732,11 @@ async def get_interest_trends(db, period: str = "7d") -> InterestTrendsResponse:
 
     start_dt, end_dt, num_days = get_period_dates(period_clean)
 
-    # Check for reading activity
+    # Check for reading activity (excluding bulk-dismissed articles)
     interactions_count_row = await db.fetch_one("SELECT COUNT(*) as cnt FROM interactions")
-    read_articles_count_row = await db.fetch_one("SELECT COUNT(*) as cnt FROM articles WHERE is_read = 1")
+    read_articles_count_row = await db.fetch_one(
+        "SELECT COUNT(*) as cnt FROM articles WHERE is_read = 1 AND COALESCE(is_bulk_dismissed, 0) = 0"
+    )
 
     total_interactions = interactions_count_row["cnt"] if interactions_count_row else 0
     total_read_articles = read_articles_count_row["cnt"] if read_articles_count_row else 0
@@ -775,7 +745,7 @@ async def get_interest_trends(db, period: str = "7d") -> InterestTrendsResponse:
         # Fallback to realistic demo data
         return generate_demo_interest_trends(period_clean, start_dt, end_dt, num_days)
 
-    # If period is 'all', compute actual earliest date
+    # If period is 'all', compute actual earliest date and ensure timeline ends on today
     if period_clean == "all":
         earliest_row = await db.fetch_one(
             "SELECT MIN(created_at) as min_dt FROM interactions"
@@ -796,20 +766,24 @@ async def get_interest_trends(db, period: str = "7d") -> InterestTrendsResponse:
             num_days = 30
             start_dt = end_dt - timedelta(days=30)
 
-    # Initialize daily timeline map
-    dates = [(start_dt + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(num_days)]
+    # Initialize daily timeline map ending on end_dt.date() (today)
+    timeline_end_date = end_dt.date()
+    timeline_start_date = timeline_end_date - timedelta(days=num_days - 1)
+    dates = [(timeline_start_date + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(num_days)]
     date_to_idx = {d: i for i, d in enumerate(dates)}
     daily_timeline_map: Dict[str, Dict[str, Any]] = {
         d: {"total_reads": 0, "by_category": {}} for d in dates
     }
 
-    # Fetch all articles in DB with feed title and URL
+    # Fetch all articles in DB with feed title, URL, persisted category, and folder
     articles = await db.fetch_all("""
         SELECT a.id, a.feed_id, a.cluster_id, a.title, a.summary, a.url, a.published_at,
                a.fetched_at, a.is_read, a.read_at, a.interest_score, a.story_signature,
-               f.title as feed_title
+               a.category, a.category_slug, a.category_emoji, a.is_bulk_dismissed,
+               f.title as feed_title, fl.name as folder_name
         FROM articles a
         LEFT JOIN feeds f ON a.feed_id = f.id
+        LEFT JOIN folders fl ON f.folder_id = fl.id
     """)
 
     # Fetch all interactions with article details
@@ -820,14 +794,16 @@ async def get_interest_trends(db, period: str = "7d") -> InterestTrendsResponse:
         JOIN articles a ON i.article_id = a.id
     """)
 
-    # Group articles into topic categories
+    # Group articles into topic categories using stored category_slug when available
     cat_articles: Dict[str, List[Dict[str, Any]]] = {}
     art_category: Dict[int, str] = {}
 
     for art in articles:
-        slug = classify_article_topic(art)
-        if slug not in TOPIC_CATALOG:
-            slug = "general-other"
+        slug = art.get("category_slug")
+        if not slug or slug not in TOPIC_CATALOG:
+            slug = classify_article_topic(art)
+            if slug not in TOPIC_CATALOG:
+                slug = "general-other"
         art_category[art["id"]] = slug
         if slug not in cat_articles:
             cat_articles[slug] = []
@@ -869,13 +845,15 @@ async def get_interest_trends(db, period: str = "7d") -> InterestTrendsResponse:
 
         cat_dwell[slug] = cat_dwell.get(slug, 0.0) + float(dwell)
 
-    # Also account for read articles without interaction rows
+    # Also account for non-bulk-dismissed read articles within [start_dt, end_dt] without interaction rows
     for art in articles:
-        if art.get("is_read"):
+        if art.get("is_read") and not art.get("is_bulk_dismissed"):
             read_dt = parse_dt(art.get("read_at") or art.get("fetched_at"))
+            if not read_dt or read_dt < start_dt or read_dt > end_dt:
+                continue
             art_id = art["id"]
             slug = art_category.get(art_id, "general-other")
-            date_str = read_dt.strftime("%Y-%m-%d") if read_dt else dates[-1]
+            date_str = read_dt.strftime("%Y-%m-%d")
             event_key = (art_id, date_str)
 
             if event_key not in processed_events:
@@ -1181,31 +1159,64 @@ async def get_learning_inspector_data(db, limit: int = 30) -> LearningInspectorR
     ]
 
     recent_event_rows = await db.fetch_all("""
-        SELECT i.id, i.article_id, i.action, i.dwell_time_seconds, i.created_at, a.title as article_title
+        SELECT i.id, i.article_id, i.action, i.dwell_time_seconds, i.created_at,
+               a.title as article_title, a.summary as article_summary
         FROM interactions i
         JOIN articles a ON i.article_id = a.id
         ORDER BY i.created_at DESC, i.id DESC
         LIMIT 20
     """)
 
-    recent_events = [
-        LearningEventItem(
-            id=r["id"],
-            article_title=r["article_title"],
-            action=r["action"],
-            dwell_time_seconds=round(float(r["dwell_time_seconds"]), 1) if r["dwell_time_seconds"] is not None else None,
-            created_at=str(r["created_at"]),
-            boosted_terms=extract_terms(r["article_title"])[:5],
+    # Collect terms across recent events (title + summary) to rank by strongest positive or negative weight
+    event_extracted: List[List[str]] = []
+    lookup_terms: Set[str] = set()
+    for r in recent_event_rows:
+        combined = f"{r.get('article_title') or ''} {r.get('article_summary') or ''}"
+        ordered_terms = list(dict.fromkeys(extract_terms(combined)))
+        event_extracted.append(ordered_terms)
+        for t in ordered_terms:
+            lookup_terms.add(t)
+            st = stem_term(t)
+            if st != t:
+                lookup_terms.add(st)
+
+    event_tw_map: Dict[str, Tuple[float, float]] = {}
+    if lookup_terms:
+        terms_list = list(lookup_terms)
+        for start in range(0, len(terms_list), 500):
+            chunk = terms_list[start:start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            tw_rows = await db.fetch_all(
+                f"SELECT term, positive_score, negative_score FROM term_weights WHERE term IN ({placeholders})",
+                tuple(chunk),
+            )
+            for row in tw_rows:
+                event_tw_map[row["term"]] = (float(row["positive_score"]), float(row["negative_score"]))
+
+    recent_events: List[LearningEventItem] = []
+    for r, ordered_terms in zip(recent_event_rows, event_extracted):
+        ranked_terms = sorted(
+            ordered_terms,
+            key=lambda t: abs(_lookup_term_net(t, event_tw_map)),
+            reverse=True,
         )
-        for r in recent_event_rows
-    ]
+        recent_events.append(
+            LearningEventItem(
+                id=r["id"],
+                article_title=r["article_title"],
+                action=r["action"],
+                dwell_time_seconds=round(float(r["dwell_time_seconds"]), 1) if r["dwell_time_seconds"] is not None else None,
+                created_at=str(r["created_at"]),
+                boosted_terms=ranked_terms[:5],
+            )
+        )
 
     return LearningInspectorResponse(
         model_summary=ModelSummary(
             total_learned_terms=total_terms,
             positive_terms_count=pos_count,
             negative_terms_count=neg_count,
-            decay_factor=0.97,
+            decay_factor=DECAY_FACTOR,
         ),
         top_positive_terms=top_positive_terms,
         top_negative_terms=top_negative_terms,

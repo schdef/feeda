@@ -1,22 +1,259 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  Folder as FolderIcon, 
-  FolderMinus, 
-  Rss, 
-  Mic, 
-  Plus, 
-  X, 
-  Pencil, 
-  Trash2, 
-  Check, 
-  Search, 
-  ChevronDown, 
+import {
+  Folder as FolderIcon,
+  FolderMinus,
+  Rss,
+  Mic,
+  Plus,
+  X,
+  Pencil,
+  Trash2,
+  Check,
+  Search,
+  ChevronDown,
   ChevronRight,
   SlidersHorizontal,
-  FolderInput
+  FolderInput,
+  AlertTriangle,
+  PauseCircle,
+  Clock,
 } from 'lucide-react';
 import { useAppStore } from '../stores/appStore';
+import { useConfirmStore } from '../stores/confirmStore';
+import { useToastStore } from '../stores/toastStore';
 import type { Feed, Folder } from '../types';
+
+const POLL_INTERVAL_OPTIONS = [
+  { value: 15, label: '15m' },
+  { value: 30, label: '30m' },
+  { value: 60, label: '1h' },
+  { value: 180, label: '3h' },
+  { value: 360, label: '6h' },
+  { value: 720, label: '12h' },
+  { value: 1440, label: '24h' },
+];
+
+function isPodcastFeed(feed: Feed, folderName?: string) {
+  const fName = (folderName || '').toLowerCase();
+  const fTitle = (feed.title || '').toLowerCase();
+  const fUrl = (feed.url || '').toLowerCase();
+  return fName.includes('podcast') || fTitle.includes('podcast') || fUrl.includes('podcast') || fUrl.includes('/podcasts');
+}
+
+interface FeedManageRowProps {
+  feed: Feed;
+  folders: Folder[];
+  folderName?: string;
+  isEditing: boolean;
+  editingTitle: string;
+  isBusy: boolean;
+  onStartEdit: (feed: Feed) => void;
+  onChangeEditingTitle: (title: string) => void;
+  onSaveTitle: (feedId: number) => void;
+  onCancelEdit: () => void;
+  onChangeFolder: (feedId: number, folderIdStr: string) => void;
+  onChangePollInterval: (feedId: number, minutes: number) => void;
+  onTogglePause: (feed: Feed) => void;
+  onDelete: (feed: Feed) => void;
+}
+
+function FeedManageRow({
+  feed,
+  folders,
+  folderName,
+  isEditing,
+  editingTitle,
+  isBusy,
+  onStartEdit,
+  onChangeEditingTitle,
+  onSaveTitle,
+  onCancelEdit,
+  onChangeFolder,
+  onChangePollInterval,
+  onTogglePause,
+  onDelete,
+}: FeedManageRowProps) {
+  const isPodcast = isPodcastFeed(feed, folderName);
+  const hasError = (feed.error_count ?? 0) > 0 || Boolean(feed.last_error);
+
+  return (
+    <div className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-gray-900/40 transition-colors">
+      {/* Feed Icon, Title & Error/Paused Status */}
+      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+        <div className="mt-0.5 shrink-0">
+          {feed.favicon_url ? (
+            <img
+              src={feed.favicon_url}
+              alt=""
+              className="w-4 h-4 rounded-xs object-contain"
+              onError={(e) => {
+                (e.target as HTMLElement).style.display = 'none';
+              }}
+            />
+          ) : isPodcast ? (
+            <Mic size={15} className="text-purple-400" />
+          ) : (
+            <Rss size={15} className="text-gray-500" />
+          )}
+        </div>
+
+        {isEditing ? (
+          <div className="flex items-center gap-1.5 flex-1 max-w-sm">
+            <input
+              type="text"
+              autoFocus
+              value={editingTitle}
+              onChange={(e) => onChangeEditingTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') onSaveTitle(feed.id);
+                if (e.key === 'Escape') onCancelEdit();
+              }}
+              className="px-2 py-0.5 bg-gray-900 border border-blue-500 rounded text-xs text-gray-100 w-full focus:outline-hidden"
+            />
+            <button
+              type="button"
+              onClick={() => onSaveTitle(feed.id)}
+              className="p-1 text-emerald-400 hover:text-emerald-300 rounded"
+              title="Save"
+            >
+              <Check size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="p-1 text-gray-400 hover:text-gray-200 rounded"
+              title="Cancel"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : (
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-medium text-gray-200 truncate">
+                {feed.title || 'Untitled Feed'}
+              </span>
+              {isPodcast && (
+                <span className="text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/20 px-1.5 py-0.2 rounded font-medium shrink-0">
+                  Podcast
+                </span>
+              )}
+              {feed.is_paused && (
+                <span className="inline-flex items-center gap-1 text-[10px] bg-gray-800 text-gray-300 border border-gray-700 px-1.5 py-0.2 rounded font-medium shrink-0">
+                  <PauseCircle size={10} />
+                  Paused
+                </span>
+              )}
+              {hasError && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] bg-amber-500/10 text-amber-300 border border-amber-500/25 px-1.5 py-0.2 rounded font-medium shrink-0"
+                  title={feed.last_error || `${feed.error_count} fetch errors`}
+                >
+                  <AlertTriangle size={10} />
+                  {feed.error_count > 0 ? `${feed.error_count} err` : 'Error'}
+                </span>
+              )}
+            </div>
+            {feed.site_url && (
+              <div className="text-[11px] text-gray-500 truncate max-w-xs">
+                {feed.site_url.replace(/^https?:\/\//, '')}
+              </div>
+            )}
+            {feed.last_error && (
+              <div className="text-[11px] text-red-400/90 truncate max-w-md mt-0.5" title={feed.last_error}>
+                {feed.last_error}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Feed Controls: Category, Poll Interval, Pause, Unread, Rename, Delete */}
+      <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-center">
+        {/* Category selector */}
+        <div className="flex items-center gap-1 bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-gray-300 hover:border-gray-700 transition-colors">
+          <FolderInput size={12} className="text-gray-400 shrink-0" />
+          <select
+            value={feed.folder_id ?? ''}
+            disabled={isBusy}
+            onChange={(e) => onChangeFolder(feed.id, e.target.value)}
+            className="bg-transparent text-gray-300 text-xs focus:outline-hidden cursor-pointer"
+            title="Change Category"
+            aria-label={`Category for ${feed.title}`}
+          >
+            <option value="" className="bg-gray-900 text-gray-300">
+              Uncategorized
+            </option>
+            {folders.map((f) => (
+              <option key={f.id} value={f.id} className="bg-gray-900 text-gray-300">
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Poll interval selector */}
+        <div className="flex items-center gap-1 bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-gray-300 hover:border-gray-700 transition-colors">
+          <Clock size={12} className="text-gray-400 shrink-0" />
+          <select
+            value={feed.poll_interval_minutes || 60}
+            disabled={isBusy}
+            onChange={(e) => onChangePollInterval(feed.id, Number(e.target.value))}
+            className="bg-transparent text-gray-300 text-xs focus:outline-hidden cursor-pointer"
+            title="Poll interval"
+            aria-label={`Poll interval for ${feed.title}`}
+          >
+            {POLL_INTERVAL_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value} className="bg-gray-900 text-gray-300">
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Pause/Resume toggle */}
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => onTogglePause(feed)}
+          className="px-2 py-1 text-[11px] font-medium bg-gray-900 hover:bg-gray-800 border border-gray-800 text-gray-300 rounded-lg transition-colors disabled:opacity-50"
+          title={feed.is_paused ? 'Resume feed polling' : 'Pause feed polling'}
+        >
+          {feed.is_paused ? 'Resume' : 'Pause'}
+        </button>
+
+        {/* Unread badge */}
+        {feed.unread_count > 0 && (
+          <span className="text-[10px] text-gray-400 bg-gray-800/80 px-1.5 py-0.5 rounded font-medium shrink-0">
+            {feed.unread_count}
+          </span>
+        )}
+
+        {/* Rename Feed */}
+        {!isEditing && (
+          <button
+            type="button"
+            onClick={() => onStartEdit(feed)}
+            className="p-1.5 text-gray-400 hover:text-gray-200 hover:bg-gray-800 rounded transition-colors"
+            title="Rename feed / podcast"
+          >
+            <Pencil size={13} />
+          </button>
+        )}
+
+        {/* Delete Feed */}
+        <button
+          type="button"
+          onClick={() => onDelete(feed)}
+          className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded transition-colors"
+          title="Delete / Unsubscribe"
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function ManageFeedsModal() {
   const {
@@ -27,6 +264,7 @@ export function ManageFeedsModal() {
     createFolder,
     updateFolder,
     deleteFolder,
+    updateFeed,
     updateFeedTitle,
     updateFeedFolder,
     deleteFeed,
@@ -53,52 +291,47 @@ export function ManageFeedsModal() {
   };
 
   const toggleFolderCollapse = (folderId: number) => {
-    setCollapsedFolders(prev => ({
+    setCollapsedFolders((prev) => ({
       ...prev,
-      [folderId]: !prev[folderId]
+      [folderId]: !prev[folderId],
     }));
   };
 
-  const isPodcastFeed = (feed: Feed, folderName?: string) => {
-    const fName = (folderName || '').toLowerCase();
-    const fTitle = (feed.title || '').toLowerCase();
-    const fUrl = (feed.url || '').toLowerCase();
-    return fName.includes('podcast') || fTitle.includes('podcast') || fUrl.includes('podcast') || fUrl.includes('/podcasts');
-  };
-
-  // Filtered categories and feeds
   const query = searchQuery.trim().toLowerCase();
 
   const filteredFoldersWithFeeds = useMemo(() => {
-    return folders.map(folder => {
-      const folderFeeds = feeds.filter(f => f.folder_id === folder.id);
-      if (!query) {
-        return { folder, feeds: folderFeeds, matches: true };
-      }
-      const folderMatches = folder.name.toLowerCase().includes(query);
-      const matchingFeeds = folderFeeds.filter(feed => 
-        (feed.title || '').toLowerCase().includes(query) ||
-        (feed.url || '').toLowerCase().includes(query) ||
-        (feed.site_url || '').toLowerCase().includes(query)
-      );
-      if (folderMatches) {
-        return { folder, feeds: folderFeeds, matches: true };
-      }
-      return { folder, feeds: matchingFeeds, matches: matchingFeeds.length > 0 };
-    }).filter(item => item.matches);
+    return folders
+      .map((folder) => {
+        const folderFeeds = feeds.filter((f) => f.folder_id === folder.id);
+        if (!query) {
+          return { folder, feeds: folderFeeds, matches: true };
+        }
+        const folderMatches = folder.name.toLowerCase().includes(query);
+        const matchingFeeds = folderFeeds.filter(
+          (feed) =>
+            (feed.title || '').toLowerCase().includes(query) ||
+            (feed.url || '').toLowerCase().includes(query) ||
+            (feed.site_url || '').toLowerCase().includes(query)
+        );
+        if (folderMatches) {
+          return { folder, feeds: folderFeeds, matches: true };
+        }
+        return { folder, feeds: matchingFeeds, matches: matchingFeeds.length > 0 };
+      })
+      .filter((item) => item.matches);
   }, [folders, feeds, query]);
 
   const uncategorizedFeeds = useMemo(() => {
-    const list = feeds.filter(f => !f.folder_id);
+    const list = feeds.filter((f) => !f.folder_id);
     if (!query) return list;
-    return list.filter(feed =>
-      (feed.title || '').toLowerCase().includes(query) ||
-      (feed.url || '').toLowerCase().includes(query) ||
-      (feed.site_url || '').toLowerCase().includes(query)
+    return list.filter(
+      (feed) =>
+        (feed.title || '').toLowerCase().includes(query) ||
+        (feed.url || '').toLowerCase().includes(query) ||
+        (feed.site_url || '').toLowerCase().includes(query)
     );
   }, [feeds, query]);
 
-  // Actions
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = newFolderName.trim();
@@ -139,9 +372,14 @@ export function ManageFeedsModal() {
   };
 
   const handleDeleteFolder = async (folder: Folder) => {
-    if (!confirm(`Delete category "${folder.name}"?\n\nFeeds currently inside this category will become Uncategorized. No articles or feeds will be deleted.`)) {
-      return;
-    }
+    const confirmed = await useConfirmStore.getState().requestConfirm({
+      title: 'Delete Category',
+      message: `Delete category "${folder.name}"?\n\nFeeds currently inside this category will become Uncategorized. No articles or feeds will be deleted.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
     setIsBusy(true);
     setActionError(null);
     try {
@@ -187,12 +425,50 @@ export function ManageFeedsModal() {
     }
   };
 
+  const handleChangePollInterval = async (feedId: number, minutes: number) => {
+    setIsBusy(true);
+    setActionError(null);
+    try {
+      await updateFeed(feedId, { poll_interval_minutes: minutes });
+      useToastStore.getState().addToast({
+        type: 'success',
+        message: 'Poll interval updated',
+      });
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to update poll interval');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleTogglePause = async (feed: Feed) => {
+    setIsBusy(true);
+    setActionError(null);
+    try {
+      const nextPaused = !feed.is_paused;
+      await updateFeed(feed.id, { is_paused: nextPaused });
+      useToastStore.getState().addToast({
+        type: 'success',
+        message: nextPaused ? `Paused "${feed.title}"` : `Resumed "${feed.title}"`,
+      });
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to update feed pause status');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleDeleteFeed = async (feed: Feed) => {
     const isPodcast = isPodcastFeed(feed);
     const label = isPodcast ? 'podcast' : 'feed';
-    if (!confirm(`Are you sure you want to delete the ${label} "${feed.title}" and all its downloaded articles?\n\nThis action cannot be undone.`)) {
-      return;
-    }
+    const confirmed = await useConfirmStore.getState().requestConfirm({
+      title: `Delete ${isPodcast ? 'Podcast' : 'Feed'}`,
+      message: `Are you sure you want to delete the ${label} "${feed.title}" and all its downloaded articles?\n\nThis action cannot be undone.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
     setIsBusy(true);
     setActionError(null);
     try {
@@ -210,12 +486,15 @@ export function ManageFeedsModal() {
   if (!manageFeedsModalOpen) return null;
 
   return (
-    <div 
-      className="fixed inset-0 bg-black/75 backdrop-blur-xs z-[70] flex items-center justify-center p-0 md:p-4"
+    <div
+      className="fixed inset-0 bg-black/75 backdrop-blur-xs z-[60] flex items-center justify-center p-0 md:p-4"
       onClick={handleClose}
     >
-      <div 
-        className="fixed inset-0 h-[100dvh] w-full rounded-none flex flex-col min-h-0 bg-gray-950 md:static md:h-auto md:max-h-[90vh] md:max-w-3xl md:rounded-2xl md:bg-gray-900 md:border md:border-gray-800 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manage-feeds-modal-title"
+        className="fixed inset-0 h-[100dvh] w-full rounded-none flex flex-col min-h-0 bg-gray-950 md:static md:h-auto md:max-h-[90vh] md:max-w-4xl md:rounded-2xl md:bg-gray-900 md:border md:border-gray-800 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -225,15 +504,18 @@ export function ManageFeedsModal() {
               <SlidersHorizontal size={18} />
             </div>
             <div>
-              <h2 className="font-bold text-gray-100 text-base sm:text-lg">Manage Feeds & Categories</h2>
+              <h2 id="manage-feeds-modal-title" className="font-bold text-gray-100 text-base sm:text-lg">
+                Manage Feeds & Categories
+              </h2>
               <p className="text-xs text-gray-400">
-                Organize, rename, recategorize, or delete RSS feeds and podcasts ({totalFeedsCount} feeds, {totalFoldersCount} categories)
+                Organize, rename, recategorize, tune polling, or delete RSS feeds and podcasts ({totalFeedsCount} feeds, {totalFoldersCount} categories)
               </p>
             </div>
           </div>
-          <button 
+          <button
             type="button"
             onClick={handleClose}
+            aria-label="Close manage feeds"
             className="text-gray-400 hover:text-gray-200 p-1.5 rounded-lg hover:bg-gray-800 transition-colors"
             title="Close"
           >
@@ -243,7 +525,6 @@ export function ManageFeedsModal() {
 
         {/* Toolbar: Search and Create Category */}
         <div className="px-5 py-3 border-b border-gray-800 bg-gray-950/50 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shrink-0">
-          {/* Search bar */}
           <div className="relative flex-1">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
@@ -254,7 +535,8 @@ export function ManageFeedsModal() {
               className="w-full pl-9 pr-8 py-1.5 bg-gray-900 border border-gray-800 rounded-lg text-sm text-gray-200 placeholder-gray-500 focus:outline-hidden focus:border-blue-500/70 transition-colors"
             />
             {searchQuery && (
-              <button 
+              <button
+                type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 p-0.5"
                 title="Clear search"
@@ -264,7 +546,6 @@ export function ManageFeedsModal() {
             )}
           </div>
 
-          {/* Add Category Button / Form */}
           {!isCreatingFolder ? (
             <button
               type="button"
@@ -311,7 +592,7 @@ export function ManageFeedsModal() {
         {actionError && (
           <div className="px-5 py-2 bg-red-950/40 border-b border-red-900/50 text-red-400 text-xs flex items-center justify-between shrink-0">
             <span>{actionError}</span>
-            <button onClick={() => setActionError(null)} className="text-red-400 hover:text-red-300">
+            <button type="button" onClick={() => setActionError(null)} className="text-red-400 hover:text-red-300">
               <X size={14} />
             </button>
           </div>
@@ -342,18 +623,17 @@ export function ManageFeedsModal() {
             const isPodcastCategory = folder.name.toLowerCase().includes('podcast');
 
             return (
-              <div 
-                key={folder.id} 
+              <div
+                key={folder.id}
                 className="bg-gray-950/70 border border-gray-800/80 rounded-xl overflow-hidden shadow-xs transition-colors"
               >
-                {/* Category Header Row */}
                 <div className="flex items-center justify-between px-3.5 py-2.5 bg-gray-900/60 border-b border-gray-800/50 gap-2">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => toggleFolderCollapse(folder.id)}
                       className="p-1 text-gray-400 hover:text-gray-200 rounded transition-colors"
-                      title={isCollapsed ? "Expand category" : "Collapse category"}
+                      title={isCollapsed ? 'Expand category' : 'Collapse category'}
                     >
                       {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                     </button>
@@ -406,7 +686,6 @@ export function ManageFeedsModal() {
                     )}
                   </div>
 
-                  {/* Category Actions */}
                   {!isEditing && (
                     <div className="flex items-center gap-1 shrink-0">
                       <button
@@ -429,7 +708,6 @@ export function ManageFeedsModal() {
                   )}
                 </div>
 
-                {/* Feeds inside this Category */}
                 {!isCollapsed && (
                   <div className="divide-y divide-gray-800/40">
                     {folderFeeds.length === 0 ? (
@@ -437,135 +715,25 @@ export function ManageFeedsModal() {
                         No feeds in this category yet. Move feeds here using the dropdown below.
                       </div>
                     ) : (
-                      folderFeeds.map(feed => {
-                        const isEditingThisFeed = editingFeedId === feed.id;
-                        const isPodcast = isPodcastFeed(feed, folder.name);
-
-                        return (
-                          <div 
-                            key={feed.id} 
-                            className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-gray-900/40 transition-colors"
-                          >
-                            {/* Feed Icon & Title */}
-                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                              {feed.favicon_url ? (
-                                <img
-                                  src={feed.favicon_url}
-                                  alt=""
-                                  className="w-4 h-4 rounded-xs object-contain shrink-0"
-                                  onError={(e) => {
-                                    (e.target as HTMLElement).style.display = 'none';
-                                  }}
-                                />
-                              ) : isPodcast ? (
-                                <Mic size={15} className="text-purple-400 shrink-0" />
-                              ) : (
-                                <Rss size={15} className="text-gray-500 shrink-0" />
-                              )}
-
-                              {isEditingThisFeed ? (
-                                <div className="flex items-center gap-1.5 flex-1 max-w-sm">
-                                  <input
-                                    type="text"
-                                    autoFocus
-                                    value={editingFeedTitle}
-                                    onChange={(e) => setEditingFeedTitle(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') handleSaveFeedTitle(feed.id);
-                                      if (e.key === 'Escape') setEditingFeedId(null);
-                                    }}
-                                    className="px-2 py-0.5 bg-gray-900 border border-blue-500 rounded text-xs text-gray-100 w-full focus:outline-hidden"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSaveFeedTitle(feed.id)}
-                                    className="p-1 text-emerald-400 hover:text-emerald-300 rounded"
-                                    title="Save"
-                                  >
-                                    <Check size={14} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingFeedId(null)}
-                                    className="p-1 text-gray-400 hover:text-gray-200 rounded"
-                                    title="Cancel"
-                                  >
-                                    <X size={14} />
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs font-medium text-gray-200 truncate">
-                                      {feed.title || 'Untitled Feed'}
-                                    </span>
-                                    {isPodcast && (
-                                      <span className="text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/20 px-1.5 py-0.2 rounded font-medium shrink-0">
-                                        Podcast
-                                      </span>
-                                    )}
-                                  </div>
-                                  {feed.site_url && (
-                                    <div className="text-[11px] text-gray-500 truncate max-w-xs">
-                                      {feed.site_url.replace(/^https?:\/\//, '')}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Feed Controls: Category Dropdown & Actions */}
-                            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                              {/* Category selector */}
-                              <div className="flex items-center gap-1 bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-gray-300 hover:border-gray-700 transition-colors">
-                                <FolderInput size={12} className="text-gray-400 shrink-0" />
-                                <select
-                                  value={feed.folder_id ?? ''}
-                                  onChange={(e) => handleChangeFeedFolder(feed.id, e.target.value)}
-                                  className="bg-transparent text-gray-300 text-xs focus:outline-hidden cursor-pointer"
-                                  title="Change Category"
-                                >
-                                  <option value="" className="bg-gray-900 text-gray-300">Uncategorized</option>
-                                  {folders.map(f => (
-                                    <option key={f.id} value={f.id} className="bg-gray-900 text-gray-300">
-                                      {f.name}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-
-                              {/* Unread badge */}
-                              {feed.unread_count > 0 && (
-                                <span className="text-[10px] text-gray-400 bg-gray-800/80 px-1.5 py-0.5 rounded font-medium shrink-0">
-                                  {feed.unread_count}
-                                </span>
-                              )}
-
-                              {/* Rename Feed */}
-                              {!isEditingThisFeed && (
-                                <button
-                                  type="button"
-                                  onClick={() => startEditFeed(feed)}
-                                  className="p-1.5 text-gray-400 hover:text-gray-200 hover:bg-gray-800 rounded transition-colors"
-                                  title="Rename feed / podcast"
-                                >
-                                  <Pencil size={13} />
-                                </button>
-                              )}
-
-                              {/* Delete Feed */}
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteFeed(feed)}
-                                className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded transition-colors"
-                                title="Delete / Unsubscribe"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
+                      folderFeeds.map((feed) => (
+                        <FeedManageRow
+                          key={feed.id}
+                          feed={feed}
+                          folders={folders}
+                          folderName={folder.name}
+                          isEditing={editingFeedId === feed.id}
+                          editingTitle={editingFeedTitle}
+                          isBusy={isBusy}
+                          onStartEdit={startEditFeed}
+                          onChangeEditingTitle={setEditingFeedTitle}
+                          onSaveTitle={handleSaveFeedTitle}
+                          onCancelEdit={() => setEditingFeedId(null)}
+                          onChangeFolder={handleChangeFeedFolder}
+                          onChangePollInterval={handleChangePollInterval}
+                          onTogglePause={handleTogglePause}
+                          onDelete={handleDeleteFeed}
+                        />
+                      ))
                     )}
                   </div>
                 )}
@@ -587,129 +755,24 @@ export function ManageFeedsModal() {
               </div>
 
               <div className="divide-y divide-gray-800/40">
-                {uncategorizedFeeds.map(feed => {
-                  const isEditingThisFeed = editingFeedId === feed.id;
-                  const isPodcast = isPodcastFeed(feed);
-
-                  return (
-                    <div 
-                      key={feed.id} 
-                      className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-gray-900/40 transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        {feed.favicon_url ? (
-                          <img
-                            src={feed.favicon_url}
-                            alt=""
-                            className="w-4 h-4 rounded-xs object-contain shrink-0"
-                            onError={(e) => {
-                              (e.target as HTMLElement).style.display = 'none';
-                            }}
-                          />
-                        ) : isPodcast ? (
-                          <Mic size={15} className="text-purple-400 shrink-0" />
-                        ) : (
-                          <Rss size={15} className="text-gray-500 shrink-0" />
-                        )}
-
-                        {isEditingThisFeed ? (
-                          <div className="flex items-center gap-1.5 flex-1 max-w-sm">
-                            <input
-                              type="text"
-                              autoFocus
-                              value={editingFeedTitle}
-                              onChange={(e) => setEditingFeedTitle(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSaveFeedTitle(feed.id);
-                                if (e.key === 'Escape') setEditingFeedId(null);
-                              }}
-                              className="px-2 py-0.5 bg-gray-900 border border-blue-500 rounded text-xs text-gray-100 w-full focus:outline-hidden"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleSaveFeedTitle(feed.id)}
-                              className="p-1 text-emerald-400 hover:text-emerald-300 rounded"
-                              title="Save"
-                            >
-                              <Check size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingFeedId(null)}
-                              className="p-1 text-gray-400 hover:text-gray-200 rounded"
-                              title="Cancel"
-                            >
-                              <X size={14} />
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-medium text-gray-200 truncate">
-                                {feed.title || 'Untitled Feed'}
-                              </span>
-                              {isPodcast && (
-                                <span className="text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/20 px-1.5 py-0.2 rounded font-medium shrink-0">
-                                  Podcast
-                                </span>
-                              )}
-                            </div>
-                            {feed.site_url && (
-                              <div className="text-[11px] text-gray-500 truncate max-w-xs">
-                                {feed.site_url.replace(/^https?:\/\//, '')}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                        <div className="flex items-center gap-1 bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-gray-300 hover:border-gray-700 transition-colors">
-                          <FolderInput size={12} className="text-gray-400 shrink-0" />
-                          <select
-                            value={feed.folder_id ?? ''}
-                            onChange={(e) => handleChangeFeedFolder(feed.id, e.target.value)}
-                            className="bg-transparent text-gray-300 text-xs focus:outline-hidden cursor-pointer"
-                            title="Assign to Category"
-                          >
-                            <option value="" className="bg-gray-900 text-gray-300">Uncategorized</option>
-                            {folders.map(f => (
-                              <option key={f.id} value={f.id} className="bg-gray-900 text-gray-300">
-                                {f.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {feed.unread_count > 0 && (
-                          <span className="text-[10px] text-gray-400 bg-gray-800/80 px-1.5 py-0.5 rounded font-medium shrink-0">
-                            {feed.unread_count}
-                          </span>
-                        )}
-
-                        {!isEditingThisFeed && (
-                          <button
-                            type="button"
-                            onClick={() => startEditFeed(feed)}
-                            className="p-1.5 text-gray-400 hover:text-gray-200 hover:bg-gray-800 rounded transition-colors"
-                            title="Rename feed / podcast"
-                          >
-                            <Pencil size={13} />
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteFeed(feed)}
-                          className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded transition-colors"
-                          title="Delete / Unsubscribe"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                {uncategorizedFeeds.map((feed) => (
+                  <FeedManageRow
+                    key={feed.id}
+                    feed={feed}
+                    folders={folders}
+                    isEditing={editingFeedId === feed.id}
+                    editingTitle={editingFeedTitle}
+                    isBusy={isBusy}
+                    onStartEdit={startEditFeed}
+                    onChangeEditingTitle={setEditingFeedTitle}
+                    onSaveTitle={handleSaveFeedTitle}
+                    onCancelEdit={() => setEditingFeedId(null)}
+                    onChangeFolder={handleChangeFeedFolder}
+                    onChangePollInterval={handleChangePollInterval}
+                    onTogglePause={handleTogglePause}
+                    onDelete={handleDeleteFeed}
+                  />
+                ))}
               </div>
             </div>
           )}

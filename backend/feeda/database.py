@@ -40,8 +40,28 @@ class Database:
         await self._conn.execute("PRAGMA foreign_keys = ON;")
         await self._conn.commit()
 
-        # Schema compatibility check for ai_summary, story_signature, and category columns
+        await self._ensure_schema_columns()
+
+    async def _ensure_schema_columns(self):
+        """Idempotently ensure required tables and columns exist across schema versions."""
         try:
+            await self._conn.execute("""
+                CREATE TABLE IF NOT EXISTS app_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            async with self._conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='feeds'") as cur:
+                feeds_exists = await cur.fetchone()
+            if feeds_exists:
+                async with self._conn.execute("PRAGMA table_info(feeds)") as cur:
+                    feed_cols = {r[1] for r in await cur.fetchall()}
+                if "is_paused" not in feed_cols:
+                    await self._conn.execute("ALTER TABLE feeds ADD COLUMN is_paused INTEGER DEFAULT 0;")
+                if "consecutive_failures" not in feed_cols:
+                    await self._conn.execute("ALTER TABLE feeds ADD COLUMN consecutive_failures INTEGER DEFAULT 0;")
+
             async with self._conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='articles'") as cur:
                 table_exists = await cur.fetchone()
             if table_exists:
@@ -58,7 +78,13 @@ class Database:
                     await self._conn.execute("ALTER TABLE articles ADD COLUMN category_slug TEXT DEFAULT NULL;")
                 if "category_emoji" not in existing_cols:
                     await self._conn.execute("ALTER TABLE articles ADD COLUMN category_emoji TEXT DEFAULT NULL;")
-                await self._conn.commit()
+                if "audio_url" not in existing_cols:
+                    await self._conn.execute("ALTER TABLE articles ADD COLUMN audio_url TEXT;")
+                if "audio_duration" not in existing_cols:
+                    await self._conn.execute("ALTER TABLE articles ADD COLUMN audio_duration TEXT;")
+                if "is_bulk_dismissed" not in existing_cols:
+                    await self._conn.execute("ALTER TABLE articles ADD COLUMN is_bulk_dismissed INTEGER DEFAULT 0;")
+            await self._conn.commit()
         except Exception as e:
             logger.warning(f"Notice during schema column check: {e}")
 
@@ -100,6 +126,24 @@ class Database:
             rows = await cursor.fetchall()
             return [dict(row) for row in rows]
 
+    async def get_meta(self, key: str, default: str | None = None) -> str | None:
+        try:
+            row = await self.fetch_one("SELECT value FROM app_meta WHERE key = ?", (key,))
+            if row is not None and row.get("value") is not None:
+                return row["value"]
+        except Exception:
+            pass
+        return default
+
+    async def set_meta(self, key: str, value: str) -> None:
+        await self.execute("""
+            INSERT INTO app_meta (key, value, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = CURRENT_TIMESTAMP
+        """, (key, str(value)))
+
     async def run_migrations(self, migrations_dir: str):
         await self.connect()
         if not os.path.exists(migrations_dir):
@@ -135,5 +179,7 @@ class Database:
                     await self._conn.execute("INSERT OR IGNORE INTO _migrations (filename) VALUES (?)", (filename,))
                     await self._conn.commit()
                     logger.info(f"Ran migration: {filename}")
+
+        await self._ensure_schema_columns()
 
 db = Database()

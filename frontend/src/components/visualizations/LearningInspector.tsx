@@ -39,30 +39,33 @@ export function LearningInspector({ data, loading, onRefresh }: LearningInspecto
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState<'vocabulary' | 'affinities' | 'events'>('vocabulary');
 
+  const topPositiveTerms = data?.top_positive_terms;
+  const topNegativeTerms = data?.top_negative_terms;
+
   // Filter positive and negative terms based on search term
   const filteredPositiveTerms = useMemo(() => {
-    if (!data?.top_positive_terms) return [];
-    if (!searchTerm.trim()) return data.top_positive_terms;
+    if (!topPositiveTerms) return [];
+    if (!searchTerm.trim()) return topPositiveTerms;
     const q = searchTerm.toLowerCase().trim();
-    return data.top_positive_terms.filter((t) => t.term.toLowerCase().includes(q));
-  }, [data?.top_positive_terms, searchTerm]);
+    return topPositiveTerms.filter((t) => t.term.toLowerCase().includes(q));
+  }, [topPositiveTerms, searchTerm]);
 
   const filteredNegativeTerms = useMemo(() => {
-    if (!data?.top_negative_terms) return [];
-    if (!searchTerm.trim()) return data.top_negative_terms;
+    if (!topNegativeTerms) return [];
+    if (!searchTerm.trim()) return topNegativeTerms;
     const q = searchTerm.toLowerCase().trim();
-    return data.top_negative_terms.filter((t) => t.term.toLowerCase().includes(q));
-  }, [data?.top_negative_terms, searchTerm]);
+    return topNegativeTerms.filter((t) => t.term.toLowerCase().includes(q));
+  }, [topNegativeTerms, searchTerm]);
 
   const maxPositiveScore = useMemo(() => {
-    if (!data?.top_positive_terms || data.top_positive_terms.length === 0) return 10;
-    return Math.max(...data.top_positive_terms.map((t) => safeFloat(t.net_score, 1)));
-  }, [data?.top_positive_terms]);
+    if (!topPositiveTerms || topPositiveTerms.length === 0) return 10;
+    return Math.max(...topPositiveTerms.map((t) => safeFloat(t.net_score, 1)));
+  }, [topPositiveTerms]);
 
   const maxNegativeScore = useMemo(() => {
-    if (!data?.top_negative_terms || data.top_negative_terms.length === 0) return 10;
-    return Math.max(...data.top_negative_terms.map((t) => Math.abs(safeFloat(t.net_score, 1))));
-  }, [data?.top_negative_terms]);
+    if (!topNegativeTerms || topNegativeTerms.length === 0) return 10;
+    return Math.max(...topNegativeTerms.map((t) => Math.abs(safeFloat(t.net_score, 1))));
+  }, [topNegativeTerms]);
 
   // Standard action weights mapping with human explanations & icons
   const actionDetails = [
@@ -114,10 +117,19 @@ export function LearningInspector({ data, loading, onRefresh }: LearningInspecto
     {
       key: 'skip',
       title: 'Fast Skip (<3s)',
-      weight: data?.action_weights?.['skip'] ?? -0.5,
+      weight: data?.action_weights?.['skip'] ?? -0.2,
       description: 'Dismissed quickly without reading',
       icon: <SkipForward size={16} className="text-orange-400" />,
       badgeClass: 'bg-orange-950/60 text-orange-300 border-orange-800/60',
+      positive: false,
+    },
+    {
+      key: 'read_short',
+      title: 'Short Skim (<5s)',
+      weight: data?.action_weights?.['read_short'] ?? -0.5,
+      description: 'Brief glance before leaving article',
+      icon: <Clock size={16} className="text-amber-400" />,
+      badgeClass: 'bg-amber-950/60 text-amber-300 border-amber-800/60',
       positive: false,
     },
     {
@@ -167,29 +179,29 @@ export function LearningInspector({ data, loading, onRefresh }: LearningInspecto
 
           {/* Model Summary Metrics */}
           {data?.model_summary && (
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-4 bg-gray-900/80 px-4 py-2 rounded-xl border border-gray-800 text-xs">
+            <div className="flex flex-wrap items-center gap-2 max-w-full">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4 bg-gray-900/80 px-4 py-2 rounded-xl border border-gray-800 text-xs">
                 <div>
                   <span className="text-gray-400 block text-[11px]">Learned Terms</span>
                   <span className="font-bold text-gray-200 font-mono text-sm">
                     {data.model_summary.total_learned_terms.toLocaleString()}
                   </span>
                 </div>
-                <div className="w-px h-6 bg-gray-800" />
+                <div className="hidden sm:block w-px h-6 bg-gray-800" />
                 <div>
                   <span className="text-gray-400 block text-[11px]">Positive Boosts</span>
                   <span className="font-bold text-emerald-400 font-mono text-sm">
                     {data.model_summary.positive_terms_count.toLocaleString()}
                   </span>
                 </div>
-                <div className="w-px h-6 bg-gray-800" />
+                <div className="hidden sm:block w-px h-6 bg-gray-800" />
                 <div>
                   <span className="text-gray-400 block text-[11px]">Negative Penalties</span>
                   <span className="font-bold text-rose-400 font-mono text-sm">
                     {data.model_summary.negative_terms_count.toLocaleString()}
                   </span>
                 </div>
-                <div className="w-px h-6 bg-gray-800" />
+                <div className="hidden sm:block w-px h-6 bg-gray-800" />
                 <div>
                   <span className="text-gray-400 block text-[11px]">Daily Decay</span>
                   <span className="font-bold text-indigo-300 font-mono text-sm">
@@ -218,7 +230,7 @@ export function LearningInspector({ data, loading, onRefresh }: LearningInspecto
             <span>Behavioral Action Weights (Signal Strengths)</span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
             {actionDetails.map((act) => {
               const sign = act.weight > 0 ? '+' : '';
               return (
@@ -246,8 +258,8 @@ export function LearningInspector({ data, loading, onRefresh }: LearningInspecto
       </div>
 
       {/* Segmented Sub-Tabs: Vocabulary / Feed Affinities / Activity Stream */}
-      <div className="flex items-center justify-between border-b border-gray-800/80 pb-2">
-        <div className="flex items-center gap-1.5 bg-gray-900/80 p-1 rounded-xl border border-gray-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-800/80 pb-2">
+        <div className="flex flex-wrap items-center gap-1.5 bg-gray-900/80 p-1 rounded-xl border border-gray-800 max-w-full">
           <button
             onClick={() => setActiveTab('vocabulary')}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
@@ -286,7 +298,7 @@ export function LearningInspector({ data, loading, onRefresh }: LearningInspecto
         </div>
 
         {activeTab === 'vocabulary' && (
-          <div className="relative w-64">
+          <div className="relative w-full sm:w-64">
             <Search size={14} className="absolute left-3 top-2.5 text-gray-400" />
             <input
               type="text"

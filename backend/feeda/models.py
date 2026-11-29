@@ -23,8 +23,10 @@ class FeedCreate(BaseModel):
 
 class FeedUpdate(BaseModel):
     title: Optional[str] = None
+    url: Optional[str] = None
     folder_id: Optional[int] = None
     poll_interval_minutes: Optional[int] = None
+    is_paused: Optional[bool] = None
 
 class FeedResponse(BaseModel):
     id: int
@@ -38,6 +40,8 @@ class FeedResponse(BaseModel):
     last_polled_at: Optional[datetime] = None
     error_count: int
     last_error: Optional[str] = None
+    is_paused: bool = False
+    consecutive_failures: int = 0
     created_at: datetime
     unread_count: int = 0
 
@@ -73,6 +77,10 @@ class ArticleResponse(BaseModel):
     category: Optional[str] = None
     category_slug: Optional[str] = None
     category_emoji: Optional[str] = None
+    audio_url: Optional[str] = None
+    audio_duration: Optional[str] = None
+    score_reasons: List[str] = []
+    snippet: Optional[str] = None
 
 class ArticleListResponse(BaseModel):
     articles: List[ArticleResponse]
@@ -93,10 +101,16 @@ class MarkAllReadRequest(BaseModel):
     folder_id: Optional[int] = None
     older_than: Optional[str] = None
     days: Optional[int] = None
+    filter_view: Optional[str] = None
+    search_query: Optional[str] = None
+    category: Optional[str] = None
 
 class SearchResponse(BaseModel):
     articles: List[ArticleResponse]
     total: int
+    page: int = 1
+    limit: int = 50
+    has_more: bool = False
 
 class StatsResponse(BaseModel):
     total_feeds: int
@@ -231,7 +245,7 @@ class ModelSummary(BaseModel):
     total_learned_terms: int
     positive_terms_count: int
     negative_terms_count: int
-    decay_factor: float = 0.97
+    decay_factor: float = 0.985
 
 class TermWeightItem(BaseModel):
     term: str
@@ -262,5 +276,36 @@ class LearningInspectorResponse(BaseModel):
     action_weights: Dict[str, float]
     recent_events: List[LearningEventItem]
     is_demo: bool = False
+
+class SettingsResponse(BaseModel):
+    retention_days: int
+    scroll_mark_read: bool
+    show_ai_tldr: bool
+    proxy_fallback_enabled: bool
+    db_size_bytes: int
+    last_maintenance_at: Optional[str] = None
+    unhealthy_feed_count: int
+
+class SettingsUpdate(BaseModel):
+    retention_days: Optional[int] = Field(default=None, ge=7, le=3650)
+    scroll_mark_read: Optional[bool] = None
+    show_ai_tldr: Optional[bool] = None
+    proxy_fallback_enabled: Optional[bool] = None
+
+class MaintenanceResponse(BaseModel):
+    deleted_articles: int
+    deleted_clusters: int
+    pruned_terms: int
+    ran_at: str
+
+class FeedHealthResponse(BaseModel):
+    total_feeds: int
+    healthy_count: int
+    erroring_count: int
+    paused_count: int
+    feeds: List[FeedResponse]
+
+class BatchUnreadRequest(BaseModel):
+    article_ids: List[int]
 
 

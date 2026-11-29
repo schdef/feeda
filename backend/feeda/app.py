@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
 from contextlib import asynccontextmanager
 import asyncio
+import logging
 import os
 import hmac
 
@@ -13,6 +14,8 @@ from .routers import feeds, folders, articles, actions, settings, boards, analyt
 from .services.feed_poller import feed_poller_task
 from .services.plugin_manager import discover_plugins
 
+logger = logging.getLogger(__name__)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
@@ -20,17 +23,34 @@ async def lifespan(app: FastAPI):
     migrations_dir = os.path.normpath(os.path.join(base_dir, "../migrations"))
     if not os.path.exists(migrations_dir):
         migrations_dir = "migrations"
+    await db.connect()
     await db.run_migrations(migrations_dir)
     discover_plugins(get_settings().plugins_dir)
     from .services.seeder import seed_database
     await seed_database()
     from .services.ranker import prune_stop_words_from_term_weights
-    await prune_stop_words_from_term_weights(db)
     from .services.interest_grouper import backfill_article_categories
-    await backfill_article_categories(db)
-    asyncio.create_task(feed_poller_task())
+
+    async def _run_startup_job(coro, name: str):
+        try:
+            await coro
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(f"Startup background task {name} failed: {exc}")
+
+    background_tasks = [
+        asyncio.create_task(_run_startup_job(prune_stop_words_from_term_weights(db), "prune_stop_words")),
+        asyncio.create_task(_run_startup_job(backfill_article_categories(db), "backfill_categories")),
+        asyncio.create_task(feed_poller_task()),
+    ]
     yield
     # Shutdown
+    for task in background_tasks:
+        if not task.done():
+            task.cancel()
+    if background_tasks:
+        await asyncio.gather(*background_tasks, return_exceptions=True)
     await db.close()
 
 def create_app() -> FastAPI:

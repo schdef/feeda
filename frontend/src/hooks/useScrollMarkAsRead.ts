@@ -1,23 +1,48 @@
 import { useEffect, useRef } from 'react';
+import type { FilterView } from '../types';
 
 interface Options {
   containerRef: React.RefObject<HTMLDivElement | null>;
   onMarkRead: (articleId: number) => void;
   enabled?: boolean;
+  filterView?: FilterView;
+  selectedBoardId?: number | null;
+  showRead?: boolean;
+  scrollMarkRead?: boolean;
+  resetKey?: string | number | null;
 }
 
 export function useScrollMarkAsRead({
   containerRef,
   onMarkRead,
-  enabled = true
+  enabled = true,
+  filterView,
+  selectedBoardId,
+  showRead,
+  scrollMarkRead,
+  resetKey,
 }: Options) {
   const lastScrollTopRef = useRef<number>(0);
   const tickingRef = useRef<boolean>(false);
   const markedIdsRef = useRef<Set<number>>(new Set());
 
+  const isActive =
+    enabled &&
+    (scrollMarkRead ?? true) &&
+    filterView !== 'starred' &&
+    !selectedBoardId &&
+    !showRead;
+
+  useEffect(() => {
+    markedIdsRef.current.clear();
+    lastScrollTopRef.current = 0;
+  }, [isActive, resetKey]);
+
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !enabled) return;
+    if (!container || !isActive) return;
+
+    lastScrollTopRef.current = container.scrollTop;
 
     const checkScrolledArticles = () => {
       const currentScrollTop = container.scrollTop;
@@ -76,7 +101,7 @@ export function useScrollMarkAsRead({
     return () => {
       container.removeEventListener('scroll', handleScroll);
     };
-  }, [containerRef, onMarkRead, enabled]);
+  }, [containerRef, onMarkRead, isActive]);
 
   return { markedIdsRef };
 }

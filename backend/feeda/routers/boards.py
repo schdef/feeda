@@ -1,6 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.routing import APIRoute
-from typing import List, Optional, Any
 import asyncio
 from ..models import (
     BoardCreate,
@@ -14,8 +13,7 @@ from ..models import (
 )
 from ..database import db
 from ..services.ranker import update_term_weights, rescore_articles
-from ..services.feed_parser import decode_html_text
-from .articles import compute_likelihood_tier, get_likelihood_thresholds, format_article_dict
+from .articles import get_likelihood_thresholds, format_article_dict, _load_scoring_context
 
 router = APIRouter(prefix="/api/boards", tags=["boards"])
 
@@ -131,21 +129,29 @@ async def get_board_articles(
         SELECT a.*, 
                f.title as feed_title,
                f.favicon_url as feed_favicon_url,
+               f.folder_id as folder_id,
+               fl.name as folder_name,
                (SELECT COUNT(*) FROM articles ac WHERE ac.cluster_id = a.cluster_id) as cluster_count,
+               (SELECT GROUP_CONCAT(DISTINCT f2.title) 
+                FROM articles ac2 
+                JOIN feeds f2 ON ac2.feed_id = f2.id 
+                WHERE ac2.cluster_id = a.cluster_id AND ac2.id != a.id) as other_cluster_sources,
                ba.note as board_note,
                ba.added_at as board_added_at
         FROM board_articles ba
         JOIN articles a ON ba.article_id = a.id
         LEFT JOIN feeds f ON a.feed_id = f.id
+        LEFT JOIN folders fl ON f.folder_id = fl.id
         WHERE ba.board_id = ?
         {order_clause}
         LIMIT ? OFFSET ?
     """
     items = await db.fetch_all(query, (board_id, limit, offset))
+    scoring_context = await _load_scoring_context(db)
     for item in items:
         board_note = item.get('board_note')
         board_added_at = str(item.get('board_added_at')) if item.get('board_added_at') else None
-        format_article_dict(item, likely_threshold, high_threshold)
+        format_article_dict(item, likely_threshold, high_threshold, scoring_context=scoring_context)
         item['board_note'] = board_note
         item['board_added_at'] = board_added_at
 

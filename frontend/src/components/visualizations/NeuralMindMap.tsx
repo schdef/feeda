@@ -1,15 +1,16 @@
 import { useState, useMemo } from 'react';
-import { 
-  Brain, 
-  Layers, 
-  ZoomIn, 
-  ZoomOut, 
+import {
+  Brain,
+  Layers,
+  ZoomIn,
+  ZoomOut,
   RotateCcw,
   BookOpen,
   Clock,
   TrendingUp,
-  X
+  X,
 } from 'lucide-react';
+import { useAppStore } from '../../stores/appStore';
 import type { CategoryTrend, HotspotCategory, TopicTrendItem } from '../../types';
 
 interface NeuralMindMapProps {
@@ -98,10 +99,15 @@ function getCategoryColor(slug: string, name: string): Palette {
 }
 
 export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProps) {
+  const { setSelectedCategory } = useAppStore();
   const [selectedSlug, setSelectedSlug] = useState<string | null>(hotspot?.slug || (categories[0]?.slug ?? null));
   const [hoveredSlug, setHoveredSlug] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [expandAll, setExpandAll] = useState<boolean>(false);
+
+  const handleFilterCategory = (slug: string) => {
+    setSelectedCategory(slug);
+  };
 
   const cx = 500;
   const cy = 340;
@@ -194,7 +200,7 @@ export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProp
         </div>
 
         {/* View Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setExpandAll(!expandAll)}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
@@ -235,7 +241,7 @@ export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProp
       </div>
 
       {/* Main SVG Radial Mind Map Canvas */}
-      <div className="relative flex-1 min-h-[480px] w-full overflow-hidden flex items-center justify-center p-2">
+      <div className="relative flex-1 min-h-[340px] md:min-h-[480px] w-full overflow-hidden flex flex-col md:flex-row items-center justify-center p-2">
         <svg
           viewBox={`0 0 ${mapWidth} ${mapHeight}`}
           className="w-full h-full max-h-[660px] object-contain transition-all duration-300"
@@ -317,8 +323,13 @@ export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProp
                     {/* Topic Leaf Badge Node */}
                     <g
                       transform={`translate(${leaf.x}, ${leaf.y})`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleFilterCategory(node.category.slug);
+                      }}
                       className="cursor-pointer transition-transform hover:scale-105"
                     >
+                      <title>{`Filter articles in ${node.category.name} (${leaf.topic.name})`}</title>
                       <rect
                         x="-58"
                         y="-12"
@@ -525,22 +536,29 @@ export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProp
           </g>
         </svg>
 
-        {/* Selected Category Details Floating Card */}
+        {/* Selected Category Details Inspector Card */}
         {activeCategory && (
-          <div className="absolute top-4 right-4 max-w-sm w-full bg-gray-900/90 border border-gray-800 rounded-xl p-4 shadow-2xl backdrop-blur-md transition-all duration-300">
+          <div className="mt-4 md:mt-0 md:absolute md:top-4 md:right-4 w-full md:max-w-sm bg-gray-900/90 border border-gray-800 rounded-xl p-4 shadow-2xl backdrop-blur-md transition-all duration-300">
             <div className="flex items-start justify-between gap-2 border-b border-gray-800/80 pb-3">
-              <div className="flex items-center gap-2.5">
-                <span className="text-2xl">{activeCategory.emoji}</span>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-sm font-bold text-gray-100">{activeCategory.name}</h4>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="text-2xl shrink-0">{activeCategory.emoji}</span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleFilterCategory(activeCategory.slug)}
+                      className="text-sm font-bold text-gray-100 hover:text-blue-400 transition-colors text-left cursor-pointer"
+                      title={`View ${activeCategory.name} articles`}
+                    >
+                      {activeCategory.name}
+                    </button>
                     {hotspot && hotspot.slug === activeCategory.slug && (
                       <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
                         HOTSPOT
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-3 text-xs text-gray-400 mt-0.5">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400 mt-0.5">
                     <span className="flex items-center gap-1">
                       <BookOpen size={12} className="text-gray-400" />
                       {activeCategory.read_count} reads ({safeFloat(activeCategory.share_pct).toFixed(1)}% share)
@@ -554,7 +572,7 @@ export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProp
               </div>
               <button
                 onClick={() => setSelectedSlug(null)}
-                className="text-gray-400 hover:text-gray-200 p-1 rounded-md transition-colors"
+                className="text-gray-400 hover:text-gray-200 p-1 rounded-md transition-colors shrink-0"
                 title="Close inspector"
               >
                 <X size={15} />
@@ -574,9 +592,12 @@ export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProp
               {activeCategory.top_topics && activeCategory.top_topics.length > 0 ? (
                 <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
                   {activeCategory.top_topics.slice(0, 5).map((topic: TopicTrendItem, idx: number) => (
-                    <div
+                    <button
                       key={topic.name + idx}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-gray-800/60 border border-gray-800 text-xs hover:border-gray-700 transition-colors"
+                      type="button"
+                      onClick={() => handleFilterCategory(activeCategory.slug)}
+                      title={`View ${activeCategory.name} articles`}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-gray-800/60 border border-gray-800 text-xs hover:border-blue-500/40 hover:bg-gray-800 transition-colors cursor-pointer text-left"
                     >
                       <div className="flex items-center gap-2 truncate">
                         <span className="w-4 h-4 rounded-full bg-gray-800 flex items-center justify-center text-[10px] font-bold text-gray-400 shrink-0">
@@ -591,7 +612,7 @@ export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProp
                           {safeFloat(topic.score).toFixed(1)}
                         </span>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               ) : (
@@ -604,7 +625,7 @@ export function NeuralMindMap({ categories, hotspot, period }: NeuralMindMapProp
 
       {/* Mind Map Footer Guide */}
       <div className="px-5 py-3 border-t border-gray-800/60 bg-gray-900/40 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <div className="flex items-center gap-1.5">
             <div className="w-2.5 h-2.5 rounded-full bg-indigo-500 shadow" />
             <span>Root Model</span>

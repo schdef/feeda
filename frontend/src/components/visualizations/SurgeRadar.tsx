@@ -14,6 +14,7 @@ import {
   Layers
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
+import { getSafeHttpUrl } from '../../utils/url';
 import type { CategoryTrend, DailyTimelineItem, HotspotCategory, ArticleHeadline } from '../../types';
 
 export interface SurgeRadarProps {
@@ -163,8 +164,12 @@ export function SurgeRadar({
   unreadCatchUp = [],
   period
 }: SurgeRadarProps) {
-  const { selectArticle } = useAppStore();
+  const { selectArticle, setSelectedCategory, openArticleWebsite } = useAppStore();
   const [hoveredCategorySlug, setHoveredCategorySlug] = useState<string | null>(null);
+
+  const handleFilterCategory = (slug: string) => {
+    setSelectedCategory(slug);
+  };
 
   // 1. Sort categories for Surge Radar: top topics sorted by growth/velocity
   const sortedCategories = useMemo(() => {
@@ -493,24 +498,26 @@ export function SurgeRadar({
           </div>
         </div>
 
-        {/* Proportional Stacked Horizontal Bar */}
+          {/* Proportional Stacked Horizontal Bar */}
         <div className="space-y-2">
           <div className="w-full h-5 rounded-xl bg-gray-950 border border-gray-800 overflow-hidden flex shadow-inner">
             {slices.map((slice) => {
               const isHovered = hoveredCategorySlug === slice.slug;
               return (
-                <div
+                <button
                   key={slice.slug}
+                  type="button"
                   style={{
                     width: `${slice.pct}%`,
                     backgroundColor: slice.palette.color,
                   }}
+                  onClick={() => handleFilterCategory(slice.slug)}
                   onMouseEnter={() => setHoveredCategorySlug(slice.slug)}
                   onMouseLeave={() => setHoveredCategorySlug(null)}
                   className={`h-full transition-all duration-150 cursor-pointer relative ${
                     isHovered ? 'brightness-125 ring-2 ring-white/50 z-10' : 'opacity-90 hover:opacity-100'
                   }`}
-                  title={`${slice.name}: ${slice.pct.toFixed(1)}% (${formatDwellTime(slice.dwell)})`}
+                  title={`Filter articles by ${slice.name}: ${slice.pct.toFixed(1)}% (${formatDwellTime(slice.dwell)})`}
                 />
               );
             })}
@@ -521,10 +528,13 @@ export function SurgeRadar({
             {slices.map((slice) => {
               const isHovered = hoveredCategorySlug === slice.slug;
               return (
-                <div
+                <button
                   key={slice.slug}
+                  type="button"
+                  onClick={() => handleFilterCategory(slice.slug)}
                   onMouseEnter={() => setHoveredCategorySlug(slice.slug)}
                   onMouseLeave={() => setHoveredCategorySlug(null)}
+                  title={`View ${slice.name} articles`}
                   className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer border ${
                     isHovered
                       ? 'bg-gray-800 text-gray-100 border-gray-700'
@@ -541,7 +551,7 @@ export function SurgeRadar({
                   <span className="font-mono text-[11px] text-gray-500 font-semibold">
                     {slice.pct.toFixed(1)}%
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -625,19 +635,22 @@ export function SurgeRadar({
                     </span>
 
                     <div className="flex items-center gap-2">
-                      {art.url && (
-                        <a
-                          href={art.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="p-1 rounded-md text-gray-500 hover:text-gray-300 hover:bg-gray-800 transition-colors"
-                          title="Open original link"
+                      {getSafeHttpUrl(art.url) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openArticleWebsite(art.id, art.url);
+                          }}
+                          className="p-1 rounded-md text-gray-500 hover:text-gray-300 hover:bg-gray-800 transition-colors cursor-pointer"
+                          title="Open original link (learns interest)"
+                          aria-label="Open original link"
                         >
                           <ExternalLink size={13} />
-                        </a>
+                        </button>
                       )}
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           selectArticle(art.id);

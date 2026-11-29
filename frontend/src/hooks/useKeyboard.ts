@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useAppStore } from '../stores/appStore';
+import { useConfirmStore } from '../stores/confirmStore';
 import type { LikelihoodFilter } from '../types';
 
 export function useKeyboard() {
@@ -11,32 +12,124 @@ export function useKeyboard() {
     toggleArticleStar,
     markAllAsRead,
     refreshFeed,
+    refreshFolder,
     refreshAllFeeds,
+    fetchInterestBoard,
+    fetchInterestTrends,
+    fetchLearningInspector,
     selectedFeedId,
+    selectedFolderId,
+    filterView,
     selectArticle,
     openArticleWebsite,
     setFilterView,
     likelihoodFilter,
     setLikelihoodFilter,
+    addFeedModalOpen,
+    setAddFeedModalOpen,
+    manageFeedsModalOpen,
+    setManageFeedsModalOpen,
+    saveToBoardModalOpen,
+    setSaveToBoardModalOpen,
+    createBoardModalOpen,
+    setCreateBoardModalOpen,
+    selectFolderModalOpen,
+    setSelectFolderModalOpen,
     shortcutsModalOpen,
     setShortcutsModalOpen,
     boardSwitcherModalOpen,
-    setBoardSwitcherModalOpen
+    setBoardSwitcherModalOpen,
+    settingsModalOpen,
+    setSettingsModalOpen,
+    mobileSearchOpen,
+    setMobileSearchOpen,
   } = useAppStore();
+
+  const confirmDialogOpen = useConfirmStore((s) => s.isOpen);
+  const closeConfirmDialog = useConfirmStore((s) => s.closeDialog);
 
   const lastGPressRef = useRef<number>(0);
 
   useEffect(() => {
+    const isAnyModalOpen = () =>
+      useConfirmStore.getState().isOpen ||
+      confirmDialogOpen ||
+      shortcutsModalOpen ||
+      boardSwitcherModalOpen ||
+      createBoardModalOpen ||
+      saveToBoardModalOpen ||
+      selectFolderModalOpen ||
+      manageFeedsModalOpen ||
+      addFeedModalOpen ||
+      settingsModalOpen;
+
+    const closeTopmostModal = () => {
+      const confirmState = useConfirmStore.getState();
+      if (confirmState.isOpen || confirmDialogOpen) {
+        confirmState.options?.onCancel?.();
+        closeConfirmDialog();
+        return true;
+      }
+      if (shortcutsModalOpen) {
+        setShortcutsModalOpen(false);
+        return true;
+      }
+      if (boardSwitcherModalOpen) {
+        setBoardSwitcherModalOpen(false);
+        return true;
+      }
+      if (createBoardModalOpen) {
+        setCreateBoardModalOpen(false);
+        return true;
+      }
+      if (saveToBoardModalOpen) {
+        setSaveToBoardModalOpen(false);
+        return true;
+      }
+      if (selectFolderModalOpen) {
+        setSelectFolderModalOpen(false, null);
+        return true;
+      }
+      if (manageFeedsModalOpen) {
+        setManageFeedsModalOpen(false);
+        return true;
+      }
+      if (addFeedModalOpen) {
+        setAddFeedModalOpen(false);
+        return true;
+      }
+      if (settingsModalOpen) {
+        setSettingsModalOpen(false);
+        return true;
+      }
+      return false;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if focus is in an input or textarea
+      const modalOpen = isAnyModalOpen();
+
+      // Always let Escape close topmost open modal cleanly, even if focused inside a modal input
+      if (e.key === 'Escape' && modalOpen) {
+        e.preventDefault();
+        closeTopmostModal();
+        return;
+      }
+
+      // Block all triage / navigation shortcuts while any modal is open
+      if (modalOpen) {
+        return;
+      }
+
+      // Ignore if focus is in an input, textarea, select, or contentEditable element
+      const activeEl = document.activeElement as HTMLElement | null;
       if (
-        document.activeElement?.tagName === 'INPUT' ||
-        document.activeElement?.tagName === 'TEXTAREA' ||
-        (document.activeElement as HTMLElement)?.isContentEditable
+        activeEl?.tagName === 'INPUT' ||
+        activeEl?.tagName === 'TEXTAREA' ||
+        activeEl?.tagName === 'SELECT' ||
+        activeEl?.isContentEditable
       ) {
-        // Still allow Escape to blur or close
         if (e.key === 'Escape') {
-          (document.activeElement as HTMLElement)?.blur();
+          activeEl.blur();
         }
         return;
       }
@@ -45,7 +138,7 @@ export function useKeyboard() {
       const isGChord = now - lastGPressRef.current < 1500;
 
       // Two-key chord handler for 'g' navigation (gt, gf, gu, gs, ga)
-      if (isGChord) {
+      if (isGChord && !e.metaKey && !e.ctrlKey && !e.altKey) {
         lastGPressRef.current = 0;
         switch (e.key.toLowerCase()) {
           case 't':
@@ -77,6 +170,11 @@ export function useKeyboard() {
         return;
       }
 
+      // Ignore browser/OS modifier combinations for single-key shortcuts
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+
       // Mark read tiers: Shift+A, Shift+D, Shift+W
       if (e.shiftKey && (e.key === 'A' || e.key === 'a')) {
         e.preventDefault();
@@ -102,7 +200,7 @@ export function useKeyboard() {
       }
 
       // Quick Board Switcher: 'b'
-      if (e.key === 'b' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === 'b' && !e.shiftKey) {
         e.preventDefault();
         setBoardSwitcherModalOpen(true);
         return;
@@ -121,11 +219,11 @@ export function useKeyboard() {
         setLikelihoodFilter('not_likely');
         return;
       }
-      if (e.key === 'l' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === 'l' && !e.shiftKey) {
         const cycleMap: Record<string, LikelihoodFilter> = {
           likely: 'all',
           all: 'not_likely',
-          not_likely: 'likely'
+          not_likely: 'likely',
         };
         setLikelihoodFilter(cycleMap[likelihoodFilter] || 'all');
         return;
@@ -161,22 +259,38 @@ export function useKeyboard() {
         case 'r':
           if (selectedFeedId) {
             refreshFeed(selectedFeedId);
+          } else if (selectedFolderId) {
+            refreshFolder(selectedFolderId);
+          } else if (filterView === 'interests') {
+            fetchInterestBoard();
+          } else if (filterView === 'trends') {
+            fetchInterestTrends();
+            fetchLearningInspector();
           } else {
             refreshAllFeeds();
           }
           break;
-        case '/':
+        case '/': {
           e.preventDefault();
-          const searchInput = document.getElementById('search-input');
-          if (searchInput) {
+          const searchInput = document.getElementById('search-input') as HTMLInputElement | null;
+          const isVisible = Boolean(
+            searchInput &&
+            (searchInput.offsetWidth > 0 || searchInput.offsetHeight > 0 || searchInput.getClientRects().length > 0)
+          );
+          if (searchInput && isVisible) {
             searchInput.focus();
+          } else {
+            setMobileSearchOpen(true);
+            requestAnimationFrame(() => {
+              const input = document.getElementById('search-input') as HTMLInputElement | null;
+              input?.focus();
+            });
           }
           break;
+        }
         case 'Escape':
-          if (shortcutsModalOpen) {
-            setShortcutsModalOpen(false);
-          } else if (boardSwitcherModalOpen) {
-            setBoardSwitcherModalOpen(false);
+          if (mobileSearchOpen) {
+            setMobileSearchOpen(false);
           } else if (selectedArticle) {
             if (typeof window !== 'undefined' && window.history.state?.feedaModal === 'article') {
               window.history.back();
@@ -198,16 +312,38 @@ export function useKeyboard() {
     toggleArticleStar,
     markAllAsRead,
     refreshFeed,
+    refreshFolder,
     refreshAllFeeds,
+    fetchInterestBoard,
+    fetchInterestTrends,
+    fetchLearningInspector,
     selectedFeedId,
+    selectedFolderId,
+    filterView,
     selectArticle,
     openArticleWebsite,
     setFilterView,
     likelihoodFilter,
     setLikelihoodFilter,
+    addFeedModalOpen,
+    setAddFeedModalOpen,
+    manageFeedsModalOpen,
+    setManageFeedsModalOpen,
+    saveToBoardModalOpen,
+    setSaveToBoardModalOpen,
+    createBoardModalOpen,
+    setCreateBoardModalOpen,
+    selectFolderModalOpen,
+    setSelectFolderModalOpen,
     shortcutsModalOpen,
     setShortcutsModalOpen,
     boardSwitcherModalOpen,
-    setBoardSwitcherModalOpen
+    setBoardSwitcherModalOpen,
+    settingsModalOpen,
+    setSettingsModalOpen,
+    mobileSearchOpen,
+    setMobileSearchOpen,
+    confirmDialogOpen,
+    closeConfirmDialog,
   ]);
 }

@@ -7,13 +7,20 @@ import httpx
 
 from ..models import (
     FeedCreate, FeedUpdate, FeedResponse, FeedListResponse,
-    FeedSearchResponse, FeedSuggestionsResponse
+    FeedSearchResponse, FeedSuggestionsResponse, FeedHealthResponse
 )
 from ..database import db
-from ..services.feed_parser import parse_feed_metadata
+from ..services.feed_parser import parse_feed_metadata, discover_feed_url
 from ..services.feed_discovery import search_feeds, get_feed_suggestions
 
 router = APIRouter(prefix="/api/feeds", tags=["feeds"])
+
+
+def _format_feed_row(row: dict) -> dict:
+    row["is_paused"] = bool(row.get("is_paused") or 0)
+    row["consecutive_failures"] = int(row.get("consecutive_failures") or 0)
+    row["error_count"] = int(row.get("error_count") or 0)
+    return row
 
 @router.get("", response_model=FeedListResponse)
 async def list_feeds():
@@ -50,7 +57,38 @@ async def list_feeds():
         FROM folders f
         ORDER BY f.position
     """)
-    return {"feeds": feeds, "folders": folders}
+    return {"feeds": [_format_feed_row(f) for f in feeds], "folders": folders}
+
+@router.get("/health", response_model=FeedHealthResponse)
+async def get_feeds_health():
+    feeds = await db.fetch_all("""
+        SELECT f.*,
+               (SELECT COUNT(*) FROM articles a
+                WHERE a.feed_id = f.id AND a.is_read = 0
+                  AND (a.cluster_id IS NULL OR a.id = (
+                      SELECT a2.id FROM articles a2
+                      WHERE a2.cluster_id = a.cluster_id
+                        AND a2.feed_id = f.id
+                        AND a2.is_read = 0
+                      ORDER BY datetime(COALESCE(a2.published_at, a2.fetched_at)) ASC, a2.id ASC
+                      LIMIT 1
+                  ))) as unread_count
+        FROM feeds f
+        ORDER BY COALESCE(f.is_paused, 0) DESC, f.error_count DESC, f.title ASC
+    """)
+    formatted = [_format_feed_row(f) for f in feeds]
+    total_feeds = len(formatted)
+    paused_count = sum(1 for f in formatted if f["is_paused"])
+    erroring_count = sum(1 for f in formatted if f["error_count"] > 0 and not f["is_paused"])
+    healthy_count = sum(1 for f in formatted if f["error_count"] == 0 and not f["is_paused"])
+    unhealthy = [f for f in formatted if f["error_count"] > 0 or f["is_paused"]]
+    return {
+        "total_feeds": total_feeds,
+        "healthy_count": healthy_count,
+        "erroring_count": erroring_count,
+        "paused_count": paused_count,
+        "feeds": unhealthy,
+    }
 
 @router.get("/search", response_model=FeedSearchResponse)
 async def search_feeds_endpoint(q: str):
@@ -62,45 +100,93 @@ async def get_suggestions_endpoint(refresh: Optional[int] = 0):
     return await get_feed_suggestions(refresh=refresh)
 
 @router.post("", response_model=FeedResponse)
-async def create_feed(feed: FeedCreate):
+async def create_feed(feed: FeedCreate, background_tasks: BackgroundTasks):
+    feed_url = feed.url.strip()
+    existing = await db.fetch_one("SELECT id FROM feeds WHERE url = ?", (feed_url,))
+    if existing:
+        raise HTTPException(status_code=409, detail="Feed already exists")
+
+    meta = await parse_feed_metadata(feed_url)
+    if not meta or not meta.get("has_feed"):
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                resp = await client.get(feed_url)
+                discovered = discover_feed_url(resp.text, str(resp.url))
+                if discovered:
+                    discovered = discovered.strip()
+                    dup = await db.fetch_one("SELECT id FROM feeds WHERE url = ?", (discovered,))
+                    if dup:
+                        raise HTTPException(status_code=409, detail="Feed already exists")
+                    feed_url = discovered
+                    meta = await parse_feed_metadata(feed_url)
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
     try:
-        # Fetch metadata
-        meta = await parse_feed_metadata(feed.url)
-        
         feed_id = await db.execute("""
             INSERT INTO feeds (url, title, site_url, favicon_url, description, folder_id, poll_interval_minutes)
             VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (feed.url, meta.get('title', feed.url), meta.get('site_url'), 
-              meta.get('favicon_url'), meta.get('description'), 
+        """, (feed_url, (meta or {}).get('title', feed_url), (meta or {}).get('site_url'),
+              (meta or {}).get('favicon_url'), (meta or {}).get('description'),
               feed.folder_id, feed.poll_interval_minutes))
-              
+
+        from ..services.feed_poller import poll_single_feed
+        background_tasks.add_task(poll_single_feed, feed_id)
+
         row = await db.fetch_one("SELECT * FROM feeds WHERE id = ?", (feed_id,))
         row['unread_count'] = 0
-        return row
+        return _format_feed_row(row)
+    except HTTPException:
+        raise
     except Exception as e:
+        if "unique constraint" in str(e).lower():
+            raise HTTPException(status_code=409, detail="Feed already exists")
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/refresh-all")
-async def refresh_all_feeds(background_tasks: BackgroundTasks):
-    feeds = await db.fetch_all("SELECT id FROM feeds")
-    from ..services.feed_poller import poll_single_feed
+async def refresh_all_feeds(background_tasks: BackgroundTasks, include_paused: bool = False):
+    from ..services.feed_poller import poll_single_feed, _active_feed_polls
+    if include_paused:
+        feeds = await db.fetch_all("SELECT id FROM feeds")
+    else:
+        feeds = await db.fetch_all("SELECT id FROM feeds WHERE COALESCE(is_paused, 0) = 0")
+    scheduled = 0
     for f in feeds:
+        if f['id'] in _active_feed_polls:
+            continue
         background_tasks.add_task(poll_single_feed, f['id'])
-    return {"status": "refreshing", "count": len(feeds)}
+        scheduled += 1
+    return {"status": "refreshing", "count": scheduled}
 
 @router.put("/{feed_id}", response_model=FeedResponse)
 @router.patch("/{feed_id}", response_model=FeedResponse)
 async def update_feed(feed_id: int, feed: FeedUpdate):
+    data = feed.model_dump(exclude_unset=True)
+    if "url" in data and data["url"] is not None:
+        new_url = data["url"].strip()
+        existing = await db.fetch_one("SELECT id FROM feeds WHERE url = ? AND id != ?", (new_url, feed_id))
+        if existing:
+            raise HTTPException(status_code=409, detail="Feed already exists")
+        data["url"] = new_url
+        data["is_paused"] = 0
+        data["error_count"] = 0
+        data["consecutive_failures"] = 0
+        data["last_error"] = None
+    elif "is_paused" in data and data["is_paused"] is not None:
+        data["is_paused"] = 1 if data["is_paused"] else 0
+
     updates = []
     params = []
-    for field, value in feed.model_dump(exclude_unset=True).items():
+    for field, value in data.items():
         updates.append(f"{field} = ?")
         params.append(value)
-        
+
     if updates:
         params.append(feed_id)
         await db.execute(f"UPDATE feeds SET {', '.join(updates)} WHERE id = ?", tuple(params))
-        
+
     row = await db.fetch_one("SELECT * FROM feeds WHERE id = ?", (feed_id,))
     if not row:
         raise HTTPException(status_code=404, detail="Feed not found")
@@ -117,12 +203,26 @@ async def update_feed(feed_id: int, feed: FeedUpdate):
           ))
     """, (feed_id, feed_id))
     row['unread_count'] = unread['count'] if unread else 0
-    return row
+    return _format_feed_row(row)
 
 @router.delete("/{feed_id}")
 async def delete_feed(feed_id: int):
     await db.execute("DELETE FROM feeds WHERE id = ?", (feed_id,))
     return {"status": "ok"}
+
+@router.post("/{feed_id}/retry")
+async def retry_feed(feed_id: int, background_tasks: BackgroundTasks):
+    row = await db.fetch_one("SELECT id FROM feeds WHERE id = ?", (feed_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="Feed not found")
+    await db.execute("""
+        UPDATE feeds
+        SET is_paused = 0, error_count = 0, consecutive_failures = 0, last_error = NULL
+        WHERE id = ?
+    """, (feed_id,))
+    from ..services.feed_poller import poll_single_feed
+    background_tasks.add_task(poll_single_feed, feed_id)
+    return {"status": "retrying", "feed_id": feed_id}
 
 @router.post("/{feed_id}/refresh")
 async def refresh_feed(feed_id: int, background_tasks: BackgroundTasks):

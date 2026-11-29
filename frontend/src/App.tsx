@@ -6,23 +6,39 @@ import { ArticleReader } from './components/ArticleReader';
 import { DiscoverView } from './components/DiscoverView';
 import { InterestBoardView } from './components/InterestBoardView';
 import { InterestTrendsView } from './components/InterestTrendsView';
+import { ToastContainer } from './components/ToastContainer';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { SettingsModal } from './components/SettingsModal';
 import { useAppStore } from './stores/appStore';
 import { useKeyboard } from './hooks/useKeyboard';
 
 function App() {
-  const { fetchFeeds, fetchArticles, setOffline, syncOfflineActions, discoverViewOpen, filterView } = useAppStore();
-  
+  const {
+    fetchFeeds,
+    fetchArticles,
+    fetchSettings,
+    fetchFeedsHealth,
+    setOffline,
+    syncOfflineActions,
+    discoverViewOpen,
+    filterView,
+  } = useAppStore();
+
   useKeyboard();
 
   useEffect(() => {
     fetchFeeds();
     fetchArticles(true);
+    fetchSettings();
+    fetchFeedsHealth();
 
     const handleOnline = () => {
       setOffline(false);
       syncOfflineActions();
       fetchFeeds();
       fetchArticles(true);
+      fetchSettings();
+      fetchFeedsHealth();
     };
 
     const handleOffline = () => {
@@ -36,19 +52,24 @@ function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [fetchFeeds, fetchArticles, setOffline, syncOfflineActions]);
+  }, [fetchFeeds, fetchArticles, fetchSettings, fetchFeedsHealth, setOffline, syncOfflineActions]);
 
   return (
-    <Layout
-      sidebar={<Sidebar />}
-      articleList={
-        discoverViewOpen ? <DiscoverView /> : 
-        filterView === 'interests' ? <InterestBoardView /> : 
-        filterView === 'trends' ? <InterestTrendsView /> : 
-        <ArticleList />
-      }
-      articleReader={<ArticleReader />}
-    />
+    <>
+      <Layout
+        sidebar={<Sidebar />}
+        articleList={
+          discoverViewOpen ? <DiscoverView /> :
+          filterView === 'interests' ? <InterestBoardView /> :
+          filterView === 'trends' ? <InterestTrendsView /> :
+          <ArticleList />
+        }
+        articleReader={<ArticleReader />}
+      />
+      <SettingsModal />
+      <ConfirmDialog />
+      <ToastContainer />
+    </>
   );
 }
 
