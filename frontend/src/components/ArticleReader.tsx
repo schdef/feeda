@@ -17,6 +17,9 @@ import {
   Sparkles,
   Headphones,
   Rss,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAppStore } from '../stores/appStore';
@@ -51,7 +54,11 @@ export function ArticleReader() {
     interestGroups,
     filterView,
     selectedArticle,
-    selectArticle,
+    readerPaneOpen,
+    readerExpanded,
+    minimizeReader,
+    closeReader,
+    toggleReaderExpanded,
     navigateArticle,
     markArticleRead,
     markArticleUnread,
@@ -70,14 +77,18 @@ export function ArticleReader() {
   }>({ articleId: null, boards: [] });
   const [failedFaviconKey, setFailedFaviconKey] = useState<string | null>(null);
 
-  useDwellTime(selectedArticle?.id);
+  useDwellTime(readerPaneOpen ? selectedArticle?.id : undefined);
 
-  const handleClose = () => {
+  const handleMinimize = () => {
     if (typeof window !== 'undefined' && window.history.state?.feedaModal === 'article') {
       window.history.back();
     } else {
-      selectArticle(null);
+      minimizeReader();
     }
+  };
+
+  const handleClose = () => {
+    closeReader();
   };
 
   // Scroll to top and fetch article boards when article changes
@@ -220,12 +231,12 @@ export function ArticleReader() {
     <div className="flex flex-col h-full w-full relative bg-gray-950">
       {/* Toolbar */}
       <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-2.5 border-b border-gray-800/80 bg-gray-950/90 backdrop-blur-md shrink-0">
-        {/* Mobile Back Button */}
+        {/* Mobile / Tablet Minimize Button */}
         <button
-          onClick={handleClose}
-          className="md:hidden p-1.5 -ml-1 text-gray-400 hover:text-gray-100 hover:bg-gray-800 rounded-md transition-colors"
-          title="Back to articles"
-          aria-label="Back to articles"
+          onClick={handleMinimize}
+          className="lg:hidden p-1.5 -ml-1 text-gray-400 hover:text-gray-100 hover:bg-gray-800 rounded-md transition-colors"
+          title="Minimize reading mode"
+          aria-label="Minimize reading mode"
         >
           <ChevronLeft size={22} />
         </button>
@@ -334,8 +345,28 @@ export function ArticleReader() {
         </button>
 
         <button
+          type="button"
+          onClick={toggleReaderExpanded}
+          className="hidden lg:inline-flex p-2 text-gray-400 hover:text-gray-200 hover:bg-gray-800 rounded-md transition-colors"
+          title={readerExpanded ? 'Show article list (f)' : 'Expand reading mode (f)'}
+          aria-label={readerExpanded ? 'Show article list' : 'Expand reading mode'}
+        >
+          {readerExpanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleMinimize}
+          className="hidden lg:inline-flex p-2 text-gray-400 hover:text-gray-200 hover:bg-gray-800 rounded-md transition-colors"
+          title="Minimize reading mode (p)"
+          aria-label="Minimize reading mode"
+        >
+          <PanelRightClose size={18} />
+        </button>
+
+        <button
           onClick={handleClose}
-          className="hidden md:inline-flex p-2 text-gray-400 hover:text-gray-200 hover:bg-gray-800 rounded-md transition-colors ml-0.5"
+          className="hidden lg:inline-flex p-2 text-gray-400 hover:text-gray-200 hover:bg-gray-800 rounded-md transition-colors ml-0.5"
           title="Close article (Esc)"
           aria-label="Close article"
         >

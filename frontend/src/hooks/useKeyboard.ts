@@ -20,7 +20,11 @@ export function useKeyboard() {
     selectedFeedId,
     selectedFolderId,
     filterView,
-    selectArticle,
+    readerPaneOpen,
+    minimizeReader,
+    expandReader,
+    closeReader,
+    toggleReaderExpanded,
     openArticleWebsite,
     setFilterView,
     likelihoodFilter,
@@ -256,6 +260,20 @@ export function useKeyboard() {
             openArticleWebsite(selectedArticle.id, selectedArticle.url);
           }
           break;
+        case 'p':
+          e.preventDefault();
+          if (readerPaneOpen) {
+            minimizeReader();
+          } else {
+            expandReader();
+          }
+          break;
+        case 'f':
+          if (readerPaneOpen) {
+            e.preventDefault();
+            toggleReaderExpanded();
+          }
+          break;
         case 'r':
           if (selectedFeedId) {
             refreshFeed(selectedFeedId);
@@ -291,12 +309,8 @@ export function useKeyboard() {
         case 'Escape':
           if (mobileSearchOpen) {
             setMobileSearchOpen(false);
-          } else if (selectedArticle) {
-            if (typeof window !== 'undefined' && window.history.state?.feedaModal === 'article') {
-              window.history.back();
-            } else {
-              selectArticle(null);
-            }
+          } else if (readerPaneOpen) {
+            closeReader();
           }
           break;
       }
@@ -320,7 +334,11 @@ export function useKeyboard() {
     selectedFeedId,
     selectedFolderId,
     filterView,
-    selectArticle,
+    readerPaneOpen,
+    minimizeReader,
+    expandReader,
+    closeReader,
+    toggleReaderExpanded,
     openArticleWebsite,
     setFilterView,
     likelihoodFilter,

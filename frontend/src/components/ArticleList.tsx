@@ -16,6 +16,8 @@ import {
   Trash2,
   LayoutGrid,
   List,
+  PanelRightOpen,
+  PanelRightClose,
   Search,
   X,
   Clock,
@@ -73,6 +75,10 @@ export function ArticleList() {
     isRefreshing,
     markArticleRead,
     selectedArticle,
+    readerPaneOpen,
+    readerExpanded,
+    minimizeReader,
+    expandReader,
     isOffline,
     showRead,
     toggleShowRead,
@@ -511,6 +517,7 @@ export function ArticleList() {
 
   const showCaughtUpMarkAll =
     filterView !== 'starred' && selectedBoardId === null && !showRead;
+  const isSplitReaderActive = Boolean(selectedArticle && readerPaneOpen && !readerExpanded);
 
   return (
     <div className="flex flex-col h-full bg-gray-950 text-gray-200">
@@ -519,7 +526,7 @@ export function ArticleList() {
         <div
           className={clsx(
             'w-full flex items-center justify-between gap-2',
-            !selectedArticle && 'max-w-3xl mx-auto'
+            !isSplitReaderActive && 'max-w-3xl mx-auto'
           )}
         >
           {/* Left: Unread badge pill button that opens drawer on mobile */}
@@ -615,6 +622,46 @@ export function ArticleList() {
               <span className="hidden sm:inline text-[11px] font-medium capitalize">
                 {viewMode === 'magazine' ? 'Magazine' : 'List'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                readerPaneOpen
+                  ? minimizeReader()
+                  : expandReader(visibleArticles[0] ?? null)
+              }
+              disabled={!readerPaneOpen && !selectedArticle && visibleArticles.length === 0}
+              className={clsx(
+                'relative p-1.5 rounded-md transition-colors flex items-center gap-1 text-xs disabled:opacity-35 disabled:cursor-not-allowed',
+                readerPaneOpen
+                  ? 'text-blue-400 bg-blue-500/10'
+                  : 'text-gray-400 hover:text-gray-100 hover:bg-gray-800/60'
+              )}
+              title={
+                readerPaneOpen
+                  ? 'Minimize reading mode (p)'
+                  : selectedArticle
+                    ? 'Resume reading mode (p)'
+                    : 'Open reading mode (p)'
+              }
+              aria-label={
+                readerPaneOpen
+                  ? 'Minimize reading mode'
+                  : selectedArticle
+                    ? 'Resume reading mode'
+                    : 'Open reading mode'
+              }
+            >
+              {readerPaneOpen ? (
+                <PanelRightClose size={17} />
+              ) : (
+                <PanelRightOpen size={17} />
+              )}
+              <span className="hidden sm:inline text-[11px] font-medium">Reader</span>
+              {selectedArticle && !readerPaneOpen && (
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />
+              )}
             </button>
 
             <button
@@ -875,7 +922,7 @@ export function ArticleList() {
         </div>
 
         {/* Desktop Inline SearchBar */}
-        <div className={clsx('hidden md:block mt-2.5', !selectedArticle && 'max-w-3xl mx-auto')}>
+        <div className={clsx('hidden md:block mt-2.5', !isSplitReaderActive && 'max-w-3xl mx-auto')}>
           <SearchBar
             inputId="search-input"
             unreadOnly={searchUnreadOnly}
@@ -902,7 +949,7 @@ export function ArticleList() {
           <div
             className={clsx(
               'mt-2.5 flex items-center flex-wrap gap-2',
-              !selectedArticle && 'max-w-3xl mx-auto'
+              !isSplitReaderActive && 'max-w-3xl mx-auto'
             )}
           >
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-200 border border-indigo-500/30 text-xs font-medium">
@@ -927,7 +974,7 @@ export function ArticleList() {
           <div
             className={clsx(
               'w-full flex flex-wrap items-center justify-between gap-2 text-xs',
-              !selectedArticle && 'max-w-3xl mx-auto'
+              !isSplitReaderActive && 'max-w-3xl mx-auto'
             )}
           >
             <div className="flex items-center gap-2 text-gray-300">
@@ -988,7 +1035,7 @@ export function ArticleList() {
           <div
             className={clsx(
               'w-full flex flex-wrap items-center justify-between gap-2',
-              !selectedArticle && 'max-w-3xl mx-auto'
+              !isSplitReaderActive && 'max-w-3xl mx-auto'
             )}
           >
             <span className="text-xs font-medium text-gray-400">Sort board items</span>
@@ -1033,7 +1080,7 @@ export function ArticleList() {
             <div
               className={clsx(
                 'w-full flex items-center justify-start gap-1.5 overflow-x-auto',
-                !selectedArticle && 'max-w-3xl mx-auto'
+                !isSplitReaderActive && 'max-w-3xl mx-auto'
               )}
             >
               <button
@@ -1114,7 +1161,7 @@ export function ArticleList() {
           <div
             className={clsx(
               'w-full flex items-center justify-between',
-              !selectedArticle && 'max-w-3xl mx-auto'
+              !isSplitReaderActive && 'max-w-3xl mx-auto'
             )}
           >
             <div className="flex items-center gap-1.5 text-xs text-purple-400 font-semibold">
@@ -1149,7 +1196,7 @@ export function ArticleList() {
         <div
           className={clsx(
             'w-full mx-auto',
-            !selectedArticle && 'max-w-3xl px-2 sm:px-6 py-2'
+            !isSplitReaderActive && 'max-w-3xl px-2 sm:px-6 py-2'
           )}
         >
           {currentBoard && (

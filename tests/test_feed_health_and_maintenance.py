@@ -277,6 +277,23 @@ class TestFeedHealthCircuitBreakerAndDiscovery(unittest.IsolatedAsyncioTestCase)
             finally:
                 feed_poller._active_feed_polls.discard(feed_id)
 
+    async def test_empty_exception_message_records_type_name(self):
+        feed_id = await self.db.execute("""
+            INSERT INTO feeds (url, title, error_count, consecutive_failures, is_paused)
+            VALUES ('https://timeout.example.com/rss', 'Timeout Feed', 0, 0, 0)
+        """)
+
+        async def mock_get_timeout(self_client, url, *args, **kwargs):
+            raise httpx.ReadTimeout("")
+
+        with patch.object(httpx.AsyncClient, "get", mock_get_timeout):
+            await feed_poller.poll_single_feed(feed_id)
+
+        row = await self.db.fetch_one("SELECT * FROM feeds WHERE id = ?", (feed_id,))
+        self.assertEqual(row["error_count"], 1)
+        self.assertEqual(row["consecutive_failures"], 1)
+        self.assertEqual(row["last_error"], "ReadTimeout")
+
     async def test_301_redirect_etag_proxy_pref_and_og_enrichment(self):
         rss_bytes = b"""<?xml version="1.0" encoding="UTF-8"?>
         <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">

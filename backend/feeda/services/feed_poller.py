@@ -464,7 +464,8 @@ async def _poll_single_feed_impl(feed_id: int):
             asyncio.create_task(_enrich_og_images(articles_needing_og))
         
     except Exception as e:
-        logger.error(f"Error polling feed {feed_id}: {e}")
+        raw_err = str(e).strip() or type(e).__name__
+        logger.error(f"Error polling feed {feed_id}: {raw_err}")
         status_code = None
         if isinstance(e, httpx.HTTPStatusError) and e.response is not None:
             status_code = e.response.status_code
@@ -477,11 +478,11 @@ async def _poll_single_feed_impl(feed_id: int):
         should_pause = 1 if (is_410 or new_consecutive >= 24) else int(feed.get("is_paused") or 0)
 
         if is_410:
-            err_msg = f"HTTP 410 Gone (feed permanently removed; auto-paused): {e}"
+            err_msg = f"HTTP 410 Gone (feed permanently removed; auto-paused): {raw_err}"
         elif new_consecutive >= 24:
-            err_msg = f"Auto-paused after {new_consecutive} consecutive failures: {e}"
+            err_msg = f"Auto-paused after {new_consecutive} consecutive failures: {raw_err}"
         else:
-            err_msg = str(e)
+            err_msg = raw_err
 
         await db.execute("""
             UPDATE feeds

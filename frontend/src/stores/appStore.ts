@@ -81,6 +81,8 @@ interface AppState {
   folders: Folder[];
   articles: Article[];
   selectedArticle: Article | null;
+  readerPaneOpen: boolean;
+  readerExpanded: boolean;
   stats: Stats | null;
 
   viewMode: ViewMode;
@@ -150,6 +152,10 @@ interface AppState {
   fetchArticles: (reset?: boolean) => Promise<void>;
   loadMoreArticles: () => Promise<void>;
   selectArticle: (article: Article | number | null) => void;
+  minimizeReader: () => void;
+  expandReader: (fallbackArticle?: Article | null) => void;
+  closeReader: () => void;
+  toggleReaderExpanded: () => void;
   selectFeed: (feedId: number | null) => void;
   selectFolder: (folderId: number | null) => void;
   selectBoard: (boardId: number | null) => void;
@@ -219,6 +225,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   folders: [],
   articles: [],
   selectedArticle: null,
+  readerPaneOpen: false,
+  readerExpanded: typeof localStorage !== 'undefined' && localStorage.getItem('feeda_reader_expanded') === 'true',
   stats: null,
 
   viewMode: (typeof localStorage !== 'undefined' && (localStorage.getItem('feeda_view_mode') as ViewMode)) || 'magazine',
@@ -392,6 +400,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         articles: [],
         hasMore: true,
         selectedArticle: null,
+        readerPaneOpen: false,
         ...(state.searchQuery.trim() ? { searchPage: 1 } : {}),
       });
     }
@@ -563,10 +572,55 @@ export const useAppStore = create<AppState>((set, get) => ({
         window.history.pushState({ feedaModal: 'article' }, '');
       }
     }
-    set({ selectedArticle: article });
+    set({ selectedArticle: article, readerPaneOpen: Boolean(article) });
     if (article && !article.is_read) {
       get().markArticleRead(article.id);
     }
+  },
+
+  minimizeReader: () => {
+    set({ readerPaneOpen: false });
+  },
+
+  expandReader: (fallbackArticle) => {
+    const state = get();
+    if (state.selectedArticle) {
+      if (typeof window !== 'undefined' && window.history.state?.feedaModal !== 'article') {
+        window.history.pushState({ feedaModal: 'article' }, '');
+      }
+      set({ readerPaneOpen: true });
+      return;
+    }
+
+    const candidate =
+      fallbackArticle ??
+      state.articles[0] ??
+      (state.filterView === 'interests' ? state.interestGroups.flatMap((g) => g.articles)[0] : undefined) ??
+      null;
+    if (candidate) {
+      get().selectArticle(candidate);
+    }
+  },
+
+  closeReader: () => {
+    if (typeof window !== 'undefined' && window.history.state?.feedaModal === 'article') {
+      window.history.replaceState({}, '');
+    }
+    set({ selectedArticle: null, readerPaneOpen: false });
+  },
+
+  toggleReaderExpanded: () => {
+    set((s) => {
+      const next = !s.readerExpanded;
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('feeda_reader_expanded', next ? 'true' : 'false');
+        } catch (e) {
+          console.warn('Failed to save feeda_reader_expanded to localStorage', e);
+        }
+      }
+      return { readerExpanded: next };
+    });
   },
 
   selectFeed: (feedId) => {
@@ -645,6 +699,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       discoverViewOpen: false,
       discoverPreviousState: null,
       selectedArticle: null,
+      readerPaneOpen: false,
       articles: [],
       page: 1,
     });
@@ -692,6 +747,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       selectedFolderId: null,
       selectedBoardId: null,
       selectedCategory: null,
+      selectedArticle: null,
+      readerPaneOpen: false,
       searchQuery: '',
       searchPage: 1,
       searchTotal: 0,
@@ -749,6 +806,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         selectedFolderId: null,
         selectedBoardId: null,
         selectedCategory: null,
+        readerPaneOpen: false,
         filterView: 'all',
         sidebarOpen: false,
         searchQuery: '',
@@ -770,6 +828,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         selectedBoardId: prev.selectedBoardId,
         selectedCategory: prev.selectedCategory,
         selectedArticle: null,
+        readerPaneOpen: false,
       });
       if (prev.filterView === 'interests') {
         get().fetchInterestBoard();
@@ -1591,11 +1650,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   removeArticleFromBoard: async (boardId, articleId) => {
     await api.removeArticleFromBoard(boardId, articleId);
-    set((s) => ({
-      boards: s.boards.map((b) => (b.id === boardId ? { ...b, article_count: Math.max(0, b.article_count - 1) } : b)),
-      articles: s.selectedBoardId === boardId ? s.articles.filter((a) => a.id !== articleId) : s.articles,
-      selectedArticle: s.selectedArticle?.id === articleId && s.selectedBoardId === boardId ? null : s.selectedArticle,
-    }));
+    set((s) => {
+      const shouldClear = s.selectedArticle?.id === articleId && s.selectedBoardId === boardId;
+      return {
+        boards: s.boards.map((b) => (b.id === boardId ? { ...b, article_count: Math.max(0, b.article_count - 1) } : b)),
+        articles: s.selectedBoardId === boardId ? s.articles.filter((a) => a.id !== articleId) : s.articles,
+        selectedArticle: shouldClear ? null : s.selectedArticle,
+        readerPaneOpen: shouldClear ? false : s.readerPaneOpen,
+      };
+    });
   },
 
   updateBoardArticleNote: async (boardId, articleId, note) => {

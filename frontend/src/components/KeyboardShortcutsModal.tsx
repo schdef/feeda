@@ -66,6 +66,8 @@ export function KeyboardShortcutsModal() {
         { keys: ['m'], description: 'Toggle read / unread' },
         { keys: ['s'], description: 'Toggle star / Read later' },
         { keys: ['v'], description: 'Open website' },
+        { keys: ['p'], description: 'Minimize / expand reading mode' },
+        { keys: ['f'], description: 'Toggle full-width reader' },
         { keys: ['r'], description: 'Refresh current feed' },
         { keys: ['/'], description: 'Focus search' },
         { keys: ['?'], description: 'Show keyboard shortcuts' },
